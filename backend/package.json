@@ -1,0 +1,13 @@
+{
+  "name": "waze-partner-hazards-backend",
+  "version": "1.0.0",
+  "description": "Repositorio de verificaciones en terreno, feed propio del partner y proxy de Waze Partner Hub",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test server.test.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}

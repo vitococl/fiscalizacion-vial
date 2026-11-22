@@ -1,0 +1,18 @@
+# Secrets & environment
+.env
+backend/.env
+
+# Backend data & dependencies
+backend/data/*.db
+backend/data/*.db-*
+backend/node_modules/
+
+# Flutter / Dart / Android build artifacts
+mobile_app/.dart_tool/
+mobile_app/build/
+mobile_app/.flutter-plugins
+mobile_app/.flutter-plugins-dependencies
+mobile_app/android/.gradle/
+mobile_app/android/local.properties
+*.apk
+*.aab
