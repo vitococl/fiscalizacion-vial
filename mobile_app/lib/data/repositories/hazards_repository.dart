@@ -50,17 +50,14 @@ class HazardsRepository {
   DateTime? _lastSuccessfulWazeTime;
 
   Future<HazardsSnapshot> refreshAll(AppFeedSettings settings) async {
-    // 1. Intentar sincronizar verificaciones offline pendientes si hay conexión
     await _partnerService.syncPendingVerifications(
       partnerApiBaseUrl: settings.partnerApiBaseUrl,
     );
 
-    // 2. Consultar feed del partner (o caché local de respaldo)
     final (partnerEvents, partnerOnline) = await _partnerService
         .fetchPartnerEvents(partnerFeedUrl: settings.partnerFeedUrl);
     _lastPartnerEvents = partnerEvents;
 
-    // 3. Consultar feed en vivo de Waze Partner Hub
     var wazeStale = false;
     String? errorMsg;
 
@@ -76,7 +73,6 @@ class HazardsRepository {
         _lastSuccessfulWazeTime = DateTime.now();
       }
     } catch (e) {
-      // Regla de seguridad Waze: conservar últimos datos válidos y marcar indicador stale
       wazeStale = true;
       errorMsg = e.toString().replaceFirst('Exception: ', '');
     }
@@ -108,9 +104,7 @@ class HazardsRepository {
         )
         .toList();
 
-    if (saved.status != VerificationStatus.resolved) {
-      updatedList.insert(0, saved);
-    }
+    updatedList.insert(0, saved);
     _lastPartnerEvents = updatedList;
 
     return _buildSnapshot(

@@ -8,23 +8,22 @@ import '../models/hazard_models.dart';
 ///
 /// 1. Coincidencia: mismo `wazeUuid` O cercanía geográfica `<= 50 m` del mismo
 ///    tipo (`HazardCategory`).
-/// 2. Si coincide con un evento verificado como `Existente` (verde), se ignora
-///    el reporte en vivo de Waze (solo se muestra el pin verde del partner).
-/// 3. Si coincide con un evento verificado como `Descartado` (morado):
-///    - Si han pasado MENOS de 24 horas desde que fue descartado, se ignora el
-///      reporte de Waze y permanece el pin morado.
-///    - Si vuelve a aparecer en Waze DESPUÉS de 24 horas de haber sido
-///      descartado, se vuelve a mostrar el nuevo reporte en vivo de Waze
-///      (reemplazando visualmente el descarte vencido en ese punto y marcando el
-///      antecedente) para que pueda ser fiscalizado nuevamente.
+/// 2. Si coincide con un evento en estado `Validado`, se ignora el reporte en
+///    vivo de Waze y se muestra únicamente el registro del Partner.
+/// 3. Si coincide con un evento en estado `Descartado` o `Solucionado`:
+///    - Si han pasado MENOS de 24 horas desde esa verificación, se ignora el
+///      reporte de Waze y permanece visible el evento `Descartado` o `Solucionado`.
+///    - Si vuelve a reportarse en Waze DESPUÉS de 24 horas de haberse marcado
+///      como `Descartado` o `Solucionado`, se vuelve a mostrar el nuevo reporte
+///      en vivo de Waze indicando su antecedente para nueva fiscalización.
 class MergeFeedsUseCase {
   const MergeFeedsUseCase({
     this.proximityThresholdMeters = 50.0,
-    this.discardCooldownMillis = 24 * 60 * 60 * 1000,
+    this.cooldownMillis = 24 * 60 * 60 * 1000,
   });
 
   final double proximityThresholdMeters;
-  final int discardCooldownMillis;
+  final int cooldownMillis;
 
   static double haversineMeters(LatLng a, LatLng b) {
     const earthRadiusMeters = 6371000.0;
@@ -64,57 +63,56 @@ class MergeFeedsUseCase {
     required List<PartnerVerifiedEvent> partnerEvents,
     required int nowMillis,
   }) {
-    final activePartner = partnerEvents
-        .where((e) => e.status != VerificationStatus.resolved)
-        .toList();
-
-    final supersededDiscardedIds = <String>{};
+    final supersededPartnerIds = <String>{};
     final visibleWazeItems = <MapHazardItem>[];
     final seenWazeUuids = <String>{};
 
     for (final alert in wazeAlerts) {
       if (!seenWazeUuids.add(alert.uuid)) continue;
 
-      final matches = activePartner
+      final matches = partnerEvents
           .where((p) => matchesAlertAndPartner(alert, p))
           .toList();
 
-      // Si coincide con algún evento verificado como EXISTENTE -> ignorar el de Waze
-      final matchesExisting = matches.any(
-        (p) => p.status == VerificationStatus.existing,
+      // Si coincide con algún evento VALIDADO -> ignorar el de Waze
+      final matchesValidated = matches.any(
+        (p) => p.status == VerificationStatus.validated,
       );
-      if (matchesExisting) {
+      if (matchesValidated) {
         continue;
       }
 
-      // Revisar coincidencias con eventos DESCARTADOS (morados)
-      final discardedMatches = matches
-          .where((p) => p.status == VerificationStatus.discarded)
+      // Revisar coincidencias con eventos DESCARTADOS o SOLUCIONADOS
+      final cooldownMatches = matches
+          .where(
+            (p) =>
+                p.status == VerificationStatus.discarded ||
+                p.status == VerificationStatus.solved,
+          )
           .toList();
 
-      if (discardedMatches.isNotEmpty) {
-        discardedMatches.sort(
+      if (cooldownMatches.isNotEmpty) {
+        cooldownMatches.sort(
           (a, b) => b.verifiedAtMillis.compareTo(a.verifiedAtMillis),
         );
-        final latestDiscarded = discardedMatches.first;
-        final elapsedSinceDiscard =
-            nowMillis - latestDiscarded.verifiedAtMillis;
+        final latest = cooldownMatches.first;
+        final elapsed = nowMillis - latest.verifiedAtMillis;
 
-        if (elapsedSinceDiscard < discardCooldownMillis) {
-          // Descartado hace menos de 24 horas -> ignorar reporte en vivo de Waze
+        if (elapsed < cooldownMillis) {
+          // Menos de 24 horas desde Descartado o Solucionado -> ignorar reporte de Waze
           continue;
         }
 
-        // Pasaron >= 24 horas desde el descarte y vuelve a reportarse en Waze:
-        // Mostrar nuevamente el reporte de Waze y evitar superponer el morado antiguo encima
-        for (final oldDiscarded in discardedMatches) {
-          supersededDiscardedIds.add(oldDiscarded.id);
+        // Pasaron >= 24 horas y vuelve a reportarse en Waze:
+        // Mostrar nuevamente el reporte de Waze e indicar antecedente
+        for (final old in cooldownMatches) {
+          supersededPartnerIds.add(old.id);
         }
         visibleWazeItems.add(
           MapHazardItem.fromWaze(
             alert,
-            reappearedAfterDiscard: true,
-            previousDiscardMillis: latestDiscarded.verifiedAtMillis,
+            reappearedAfterStatus: latest.status,
+            previousStatusMillis: latest.verifiedAtMillis,
           ),
         );
         continue;
@@ -123,15 +121,13 @@ class MergeFeedsUseCase {
       visibleWazeItems.add(MapHazardItem.fromWaze(alert));
     }
 
-    final partnerItems = activePartner
-        .where((p) => !supersededDiscardedIds.contains(p.id))
+    final partnerItems = partnerEvents
+        .where((p) => !supersededPartnerIds.contains(p.id))
         .map(MapHazardItem.fromPartner)
         .toList();
 
     final combined = <MapHazardItem>[...partnerItems, ...visibleWazeItems];
 
-    // Orden para listado humano: reportes Waze de mayor confiabilidad primero,
-    // luego existentes verificados, luego descartados; en empate, más reciente primero.
     combined.sort((a, b) {
       final rankA = _sortRank(a);
       final rankB = _sortRank(b);
@@ -144,12 +140,12 @@ class MergeFeedsUseCase {
 
   int _sortRank(MapHazardItem item) {
     if (item.isWazeLive) {
-      // Mayor confiabilidad primero (10 -> rank 0, 5 -> rank 5)
       return 10 - (item.wazeAlert?.reliability ?? 5);
     }
-    if (item.partnerEvent?.status == VerificationStatus.existing) {
-      return 20;
-    }
-    return 30;
+    return switch (item.partnerEvent?.status) {
+      VerificationStatus.validated => 20,
+      VerificationStatus.solved => 25,
+      VerificationStatus.discarded || null => 30,
+    };
   }
 }

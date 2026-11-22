@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../domain/models/hazard_models.dart';
 
 /// Pin en forma de gota invertida con borde blanco, sombra para contraste sobre
-/// la cartografía de Waze, ícono representativo del peligro e indicador de estado.
+/// la cartografía de Waze, ícono representativo del peligro e insignia de estado.
 class HazardPinWidget extends StatelessWidget {
   const HazardPinWidget({
     super.key,
@@ -21,18 +21,25 @@ class HazardPinWidget extends StatelessWidget {
     final scale = isSelected ? 1.22 : 1.0;
 
     IconData? badgeIcon;
-    Color badgeColor = const Color(0xFF1B5E20);
+    Color badgeColor = const Color(0xFF37474F);
+
     if (item.isPartnerVerified) {
-      if (item.partnerEvent?.status == VerificationStatus.existing) {
-        badgeIcon = Icons.check_rounded;
-        badgeColor = const Color(0xFF1B5E20);
-      } else {
-        badgeIcon = Icons.close_rounded;
-        badgeColor = const Color(0xFF4A148C);
+      switch (item.partnerEvent?.status) {
+        case VerificationStatus.validated:
+          badgeIcon = Icons.check_rounded;
+          badgeColor = const Color(0xFF4A148C);
+        case VerificationStatus.discarded:
+          badgeIcon = Icons.close_rounded;
+          badgeColor = const Color(0xFF0D47A1);
+        case VerificationStatus.solved:
+          badgeIcon = Icons.done_all_rounded;
+          badgeColor = const Color(0xFF1B5E20);
+        case null:
+          break;
       }
-    } else if (item.reappearedAfterDiscard) {
+    } else if (item.hasReappeared) {
       badgeIcon = Icons.replay_rounded;
-      badgeColor = const Color(0xFF6A1B9A);
+      badgeColor = const Color(0xFF37474F);
     }
 
     return GestureDetector(
@@ -67,7 +74,7 @@ class HazardPinWidget extends StatelessWidget {
                   painter: _TeardropPinPainter(
                     fillColor: item.pinColor,
                     borderColor: isSelected
-                        ? const Color(0xFF0D47A1)
+                        ? const Color(0xFF111827)
                         : Colors.white,
                     borderWidth: isSelected ? 3.0 : 2.2,
                   ),

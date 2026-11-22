@@ -187,7 +187,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                   controller: _partnerFeedUrlCtrl,
                   decoration: const InputDecoration(
                     labelText: 'URL Feed Propio del Partner (JSON)',
-                    helperText: 'Endpoint JSON que expone los peligros verificados existentes y descartados',
+                    helperText: 'Endpoint JSON que expone los eventos validados, descartados y solucionados',
                     helperMaxLines: 2,
                     prefixIcon: Icon(Icons.verified_outlined),
                     border: OutlineInputBorder(),

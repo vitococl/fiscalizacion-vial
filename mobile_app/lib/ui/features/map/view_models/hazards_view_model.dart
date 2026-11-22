@@ -84,8 +84,8 @@ class HazardsViewModel extends ChangeNotifier {
         .toList();
   }
 
-  /// Orden de dibujo en el mapa: morados primero, luego verdes, luego amarillo -> naranja -> rojo
-  /// y el elemento seleccionado siempre arriba del todo.
+  /// Orden de dibujo en el mapa: descartados y solucionados abajo, luego validados,
+  /// luego reportes Waze por certeza ascendente y el elemento seleccionado arriba.
   List<MapHazardItem> get mapOrderedFilteredItems {
     final list = filteredItems.toList();
     list.sort((a, b) {
@@ -98,11 +98,12 @@ class HazardsViewModel extends ChangeNotifier {
 
   int _zOrderWeight(MapHazardItem item) {
     return switch (item.colorGroup) {
-      PinColorGroup.verifiedDiscardedPurple => 1,
-      PinColorGroup.verifiedExistingGreen => 2,
-      PinColorGroup.wazeLowYellow => 3,
-      PinColorGroup.wazeMedOrange => 4,
-      PinColorGroup.wazeHighRed => 5,
+      PinColorGroup.discarded => 1,
+      PinColorGroup.solved => 2,
+      PinColorGroup.validated => 3,
+      PinColorGroup.wazeLow => 4,
+      PinColorGroup.wazeMedium => 5,
+      PinColorGroup.wazeHigh => 6,
     };
   }
 
@@ -265,9 +266,9 @@ class HazardsViewModel extends ChangeNotifier {
       subtype:
           target.wazeAlert?.rawSubtype ?? target.partnerEvent?.subtype ?? '',
       status: status,
-      severity: status == VerificationStatus.discarded
-          ? SeverityLevel.none
-          : severity,
+      severity: status == VerificationStatus.validated
+          ? severity
+          : SeverityLevel.none,
       position: target.position,
       street: target.street,
       city: target.city,
@@ -290,24 +291,22 @@ class HazardsViewModel extends ChangeNotifier {
       );
       _applySnapshot(snapshot);
 
-      // Seleccionar automáticamente el nuevo pin verificado si sigue visible en filtros
-      if (status != VerificationStatus.resolved) {
-        for (final item in _allItems) {
-          if (item.isPartnerVerified &&
-              (item.partnerEvent?.wazeUuid == draft.wazeUuid ||
-                  item.partnerEvent?.id == draft.id ||
-                  (item.position.latitude - draft.position.latitude).abs() <
-                      0.0002)) {
-            if (_selectedCategories.contains(item.category) &&
-                _selectedColors.contains(item.colorGroup)) {
-              _selectedItem = item;
-            }
-            break;
+      // Seleccionar automáticamente el pin actualizado si su estado está activo en filtros
+      MapHazardItem? nextSelection;
+      for (final item in _allItems) {
+        if (item.isPartnerVerified &&
+            (item.partnerEvent?.wazeUuid == draft.wazeUuid ||
+                item.partnerEvent?.id == draft.id ||
+                (item.position.latitude - draft.position.latitude).abs() <
+                    0.0002)) {
+          if (_selectedCategories.contains(item.category) &&
+              _selectedColors.contains(item.colorGroup)) {
+            nextSelection = item;
           }
+          break;
         }
-      } else {
-        _selectedItem = null;
       }
+      _selectedItem = nextSelection;
 
       return draft;
     } finally {

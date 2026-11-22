@@ -111,11 +111,10 @@ class _MapScreenState extends State<MapScreen> {
 
     if (!mounted) return;
     final msg = switch (result.status) {
-      VerificationStatus.existing =>
-        'Verificado como Existente (Pin Verde) en el feed del Partner.',
-      VerificationStatus.discarded => 'Marcado como Descartado (Pin Morado · ocultará reportes iguales por 24 h).',
-      VerificationStatus.resolved =>
-        'Peligro marcado como Reparado / Resuelto.',
+      VerificationStatus.validated =>
+        'Evento registrado como Validado en el feed del Partner.',
+      VerificationStatus.discarded => 'Evento registrado como Descartado (se ignorarán reportes iguales por 24 h).',
+      VerificationStatus.solved => 'Evento registrado como Solucionado (se ignorarán reportes iguales por 24 h).',
     };
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
@@ -182,10 +181,7 @@ class _MapScreenState extends State<MapScreen> {
               FlutterMap(
                 mapController: _mapController,
                 options: MapOptions(
-                  initialCenter: const LatLng(
-                    -33.4650,
-                    -70.7300,
-                  ), // Santiago poniente por defecto hasta primer fit
+                  initialCenter: const LatLng(-33.4650, -70.7300),
                   initialZoom: 12.0,
                   minZoom: 3.0,
                   maxZoom: 19.5,
@@ -260,7 +256,7 @@ class _MapScreenState extends State<MapScreen> {
                 ],
               ),
 
-              // 2. Barra superior de estado y paneles de filtrado por color y peligro
+              // 2. Barra superior de estado y paneles de filtrado por estado y tipo de peligro
               SafeArea(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -397,7 +393,7 @@ class _MapScreenState extends State<MapScreen> {
                         ),
                       ),
                     if (_showFiltersPanel) ...[
-                      _ColorFilterStrip(viewModel: vm),
+                      _StateFilterStrip(viewModel: vm),
                       const SizedBox(height: 4),
                       _CategoryFilterStrip(viewModel: vm),
                     ],
@@ -412,7 +408,6 @@ class _MapScreenState extends State<MapScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // Indicador Norte Siempre Arriba
                     Tooltip(
                       message: 'Norte siempre arriba (rotación bloqueada)',
                       child: Material(
@@ -542,8 +537,8 @@ class _MapScreenState extends State<MapScreen> {
   }
 }
 
-class _ColorFilterStrip extends StatelessWidget {
-  const _ColorFilterStrip({required this.viewModel});
+class _StateFilterStrip extends StatelessWidget {
+  const _StateFilterStrip({required this.viewModel});
 
   final HazardsViewModel viewModel;
 
@@ -565,7 +560,7 @@ class _ColorFilterStrip extends StatelessWidget {
                 visualDensity: VisualDensity.compact,
                 backgroundColor: Colors.white,
                 label: const Text(
-                  'Todos colores',
+                  'Todos los estados',
                   style: TextStyle(fontSize: 11.5),
                 ),
                 onPressed: viewModel.selectAllColors,

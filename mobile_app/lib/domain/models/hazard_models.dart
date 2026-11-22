@@ -5,19 +5,26 @@ import 'hazard_category.dart';
 import 'pin_color_group.dart';
 
 enum VerificationStatus {
-  existing('existing', 'Existente'),
+  validated('validated', 'Validado'),
   discarded('discarded', 'Descartado'),
-  resolved('resolved', 'Reparado / Resuelto');
+  solved('solved', 'Solucionado');
 
   const VerificationStatus(this.id, this.label);
   final String id;
   final String label;
 
   static VerificationStatus fromId(String raw) {
-    for (final s in VerificationStatus.values) {
-      if (s.id == raw) return s;
+    final normalized = raw.trim().toLowerCase();
+    if (normalized == 'validated' || normalized == 'existing') {
+      return VerificationStatus.validated;
     }
-    return VerificationStatus.existing;
+    if (normalized == 'discarded') {
+      return VerificationStatus.discarded;
+    }
+    if (normalized == 'solved' || normalized == 'resolved') {
+      return VerificationStatus.solved;
+    }
+    return VerificationStatus.validated;
   }
 }
 
@@ -256,7 +263,7 @@ class PartnerVerifiedEvent {
       category: HazardCategory.fromId((json['category'] ?? '').toString()),
       subtype: (json['subtype'] ?? '').toString(),
       status: VerificationStatus.fromId(
-        (json['status'] ?? 'existing').toString(),
+        (json['status'] ?? 'validated').toString(),
       ),
       severity: SeverityLevel.fromId((json['severity'] ?? 'medium').toString()),
       position: LatLng(lat, lng),
@@ -317,8 +324,8 @@ class MapHazardItem {
     required this.timestampMillis,
     this.wazeAlert,
     this.partnerEvent,
-    this.reappearedAfterDiscard = false,
-    this.previousDiscardMillis,
+    this.reappearedAfterStatus,
+    this.previousStatusMillis,
   });
 
   final String id;
@@ -333,11 +340,12 @@ class MapHazardItem {
   final int timestampMillis;
   final WazeHazardAlert? wazeAlert;
   final PartnerVerifiedEvent? partnerEvent;
-  final bool reappearedAfterDiscard;
-  final int? previousDiscardMillis;
+  final VerificationStatus? reappearedAfterStatus;
+  final int? previousStatusMillis;
 
   bool get isWazeLive => source == HazardSource.wazeLive;
   bool get isPartnerVerified => source == HazardSource.partnerVerified;
+  bool get hasReappeared => reappearedAfterStatus != null;
 
   String get displayTitle => street.isNotEmpty ? street : category.fullLabel;
 
@@ -351,8 +359,8 @@ class MapHazardItem {
 
   factory MapHazardItem.fromWaze(
     WazeHazardAlert alert, {
-    bool reappearedAfterDiscard = false,
-    int? previousDiscardMillis,
+    VerificationStatus? reappearedAfterStatus,
+    int? previousStatusMillis,
   }) {
     final group = PinColorGroup.fromWazeReliability(alert.reliability);
     final pinColor = PinColorGroup.wazeReliabilityGradientColor(
@@ -370,15 +378,17 @@ class MapHazardItem {
       city: alert.city,
       timestampMillis: alert.pubMillis,
       wazeAlert: alert,
-      reappearedAfterDiscard: reappearedAfterDiscard,
-      previousDiscardMillis: previousDiscardMillis,
+      reappearedAfterStatus: reappearedAfterStatus,
+      previousStatusMillis: previousStatusMillis,
     );
   }
 
   factory MapHazardItem.fromPartner(PartnerVerifiedEvent event) {
-    final group = event.status == VerificationStatus.discarded
-        ? PinColorGroup.verifiedDiscardedPurple
-        : PinColorGroup.verifiedExistingGreen;
+    final group = switch (event.status) {
+      VerificationStatus.validated => PinColorGroup.validated,
+      VerificationStatus.discarded => PinColorGroup.discarded,
+      VerificationStatus.solved => PinColorGroup.solved,
+    };
     return MapHazardItem(
       id: 'partner_${event.id}',
       source: HazardSource.partnerVerified,

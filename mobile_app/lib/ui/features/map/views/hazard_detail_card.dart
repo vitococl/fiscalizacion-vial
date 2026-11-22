@@ -88,8 +88,8 @@ class HazardDetailCard extends StatelessWidget {
                             ),
                             child: Text(
                               item.isWazeLive
-                                  ? 'Waze · Confiabilidad ${waze!.reliability}/10'
-                                  : 'Partner · ${partner!.status.label}',
+                                  ? '${item.colorGroup.shortLabel} (${waze!.reliability}/10)'
+                                  : partner!.status.label,
                               style: const TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w700,
@@ -97,7 +97,8 @@ class HazardDetailCard extends StatelessWidget {
                             ),
                           ),
                           if (partner != null &&
-                              partner.status == VerificationStatus.existing)
+                              partner.status == VerificationStatus.validated &&
+                              partner.severity != SeverityLevel.none)
                             Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 7,
@@ -153,7 +154,7 @@ class HazardDetailCard extends StatelessWidget {
                 ),
               ],
             ),
-            if (item.reappearedAfterDiscard) ...[
+            if (item.reappearedAfterStatus != null) ...[
               const SizedBox(height: 8),
               Container(
                 padding: const EdgeInsets.symmetric(
@@ -161,23 +162,23 @@ class HazardDetailCard extends StatelessWidget {
                   vertical: 6,
                 ),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF3E5F5),
+                  color: const Color(0xFFECEFF1),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: const Row(
+                child: Row(
                   children: [
-                    Icon(
+                    const Icon(
                       Icons.replay_circle_filled_rounded,
                       size: 16,
-                      color: Color(0xFF6A1B9A),
+                      color: Color(0xFF37474F),
                     ),
-                    SizedBox(width: 6),
+                    const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        'Reapareció en Waze >24 h después de haber sido descartado.',
-                        style: TextStyle(
+                        'Reportado nuevamente en Waze >24 h después de marcarse como ${item.reappearedAfterStatus!.label}.',
+                        style: const TextStyle(
                           fontSize: 12,
-                          color: Color(0xFF4A148C),
+                          color: Color(0xFF263238),
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -255,7 +256,7 @@ class HazardDetailCard extends StatelessWidget {
                     ),
                     icon: const Icon(Icons.fact_check_rounded, size: 18),
                     label: Text(
-                      item.isWazeLive ? 'Verificar' : 'Editar',
+                      item.isWazeLive ? 'Verificar' : 'Cambiar estado',
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                   ),

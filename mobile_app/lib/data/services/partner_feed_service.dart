@@ -12,8 +12,8 @@ class PartnerFeedService {
   static const _timeout = Duration(seconds: 10);
   static const _kLocalCacheKey = 'partner.verifications_cache_v1';
 
-  /// Obtiene los eventos verificados del feed propio del Partner y los combina
-  /// con cualquier verificación registrada en terreno pendiente de sincronizar.
+  /// Obtiene todos los eventos verificados del feed propio del Partner
+  /// (Validado, Descartado y Solucionado) combinados con cambios locales pendientes.
   Future<(List<PartnerVerifiedEvent>, bool isRemoteReachable)>
   fetchPartnerEvents({required String partnerFeedUrl}) async {
     final localCached = await loadLocalCache();
@@ -21,12 +21,7 @@ class PartnerFeedService {
 
     final trimmed = partnerFeedUrl.trim();
     if (trimmed.isEmpty) {
-      return (
-        localCached
-            .where((e) => e.status != VerificationStatus.resolved)
-            .toList(),
-        false,
-      );
+      return (localCached, false);
     }
 
     try {
@@ -75,17 +70,9 @@ class PartnerFeedService {
       final result = mergedById.values.toList();
       await saveLocalCache(result);
 
-      return (
-        result.where((e) => e.status != VerificationStatus.resolved).toList(),
-        true,
-      );
+      return (result, true);
     } catch (_) {
-      return (
-        localCached
-            .where((e) => e.status != VerificationStatus.resolved)
-            .toList(),
-        false,
-      );
+      return (localCached, false);
     }
   }
 

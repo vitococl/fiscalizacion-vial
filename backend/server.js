@@ -23,6 +23,17 @@ const WAZE_FETCH_TIMEOUT_MS = 10_000;
 const PROXIMITY_MATCH_METERS = 50.0;
 
 /**
+ * Normalizes legacy status names ('existing' -> 'validated', 'resolved' -> 'solved').
+ */
+function normalizePartnerStatus(rawStatus) {
+  const s = String(rawStatus || '').trim().toLowerCase();
+  if (s === 'existing' || s === 'validated') return 'validated';
+  if (s === 'discarded') return 'discarded';
+  if (s === 'resolved' || s === 'solved') return 'solved';
+  return '';
+}
+
+/**
  * Haversine distance in meters between two WGS84 coordinates.
  */
 function haversineMeters(lat1, lng1, lat2, lng2) {
@@ -52,6 +63,83 @@ function isValidWazePartnerUrl(rawUrl) {
   }
 }
 
+function initializeDatabaseSchema(db) {
+  // Check if an older table exists with the legacy CHECK constraint
+  const existingTable = db
+    .prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'verifications'"
+    )
+    .get();
+
+  if (existingTable && existingTable.sql && existingTable.sql.includes("'existing'")) {
+    db.exec(`
+      BEGIN TRANSACTION;
+      ALTER TABLE verifications RENAME TO verifications_legacy;
+      CREATE TABLE verifications (
+        id TEXT PRIMARY KEY,
+        waze_uuid TEXT,
+        category TEXT NOT NULL,
+        subtype TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL CHECK (status IN ('validated', 'discarded', 'solved')),
+        severity TEXT NOT NULL DEFAULT 'medium',
+        lat REAL NOT NULL,
+        lng REAL NOT NULL,
+        street TEXT NOT NULL DEFAULT '',
+        city TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        vehicle_id TEXT NOT NULL DEFAULT '',
+        photo_base64 TEXT,
+        reported_at_millis INTEGER,
+        verified_at_millis INTEGER NOT NULL,
+        updated_at_millis INTEGER NOT NULL
+      );
+      INSERT INTO verifications (
+        id, waze_uuid, category, subtype, status, severity,
+        lat, lng, street, city, notes, vehicle_id, photo_base64,
+        reported_at_millis, verified_at_millis, updated_at_millis
+      )
+      SELECT
+        id, waze_uuid, category, subtype,
+        CASE status
+          WHEN 'existing' THEN 'validated'
+          WHEN 'resolved' THEN 'solved'
+          ELSE status
+        END,
+        severity, lat, lng, street, city, notes, vehicle_id, photo_base64,
+        reported_at_millis, verified_at_millis, updated_at_millis
+      FROM verifications_legacy;
+      DROP TABLE verifications_legacy;
+      COMMIT;
+    `);
+  } else {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS verifications (
+        id TEXT PRIMARY KEY,
+        waze_uuid TEXT,
+        category TEXT NOT NULL,
+        subtype TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL CHECK (status IN ('validated', 'discarded', 'solved')),
+        severity TEXT NOT NULL DEFAULT 'medium',
+        lat REAL NOT NULL,
+        lng REAL NOT NULL,
+        street TEXT NOT NULL DEFAULT '',
+        city TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        vehicle_id TEXT NOT NULL DEFAULT '',
+        photo_base64 TEXT,
+        reported_at_millis INTEGER,
+        verified_at_millis INTEGER NOT NULL,
+        updated_at_millis INTEGER NOT NULL
+      );
+    `);
+  }
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_verifications_waze_uuid ON verifications(waze_uuid);
+    CREATE INDEX IF NOT EXISTS idx_verifications_status ON verifications(status);
+  `);
+}
+
 function createPartnerBackend(options = {}) {
   const dbPath =
     options.dbPath || path.join(__dirname, 'data', 'partner_hazards.db');
@@ -68,28 +156,7 @@ function createPartnerBackend(options = {}) {
   }
 
   const db = new DatabaseSync(dbPath);
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS verifications (
-      id TEXT PRIMARY KEY,
-      waze_uuid TEXT,
-      category TEXT NOT NULL,
-      subtype TEXT NOT NULL DEFAULT '',
-      status TEXT NOT NULL CHECK (status IN ('existing', 'discarded', 'resolved')),
-      severity TEXT NOT NULL DEFAULT 'medium',
-      lat REAL NOT NULL,
-      lng REAL NOT NULL,
-      street TEXT NOT NULL DEFAULT '',
-      city TEXT NOT NULL DEFAULT '',
-      notes TEXT NOT NULL DEFAULT '',
-      vehicle_id TEXT NOT NULL DEFAULT '',
-      photo_base64 TEXT,
-      reported_at_millis INTEGER,
-      verified_at_millis INTEGER NOT NULL,
-      updated_at_millis INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_verifications_waze_uuid ON verifications(waze_uuid);
-    CREATE INDEX IF NOT EXISTS idx_verifications_status ON verifications(status);
-  `);
+  initializeDatabaseSchema(db);
 
   // Per-URL cache for Waze Partner Hub feeds
   const wazeCache = new Map();
@@ -100,7 +167,7 @@ function createPartnerBackend(options = {}) {
       wazeUuid: row.waze_uuid || null,
       category: row.category,
       subtype: row.subtype || '',
-      status: row.status,
+      status: normalizePartnerStatus(row.status) || 'validated',
       severity: row.severity,
       location: { x: row.lng, y: row.lat },
       lat: row.lat,
@@ -166,7 +233,11 @@ function createPartnerBackend(options = {}) {
       req.on('data', (chunk) => {
         total += chunk.length;
         if (total > MAX_BODY_BYTES) {
-          reject(Object.assign(new Error('Payload demasiado grande'), { statusCode: 413 }));
+          reject(
+            Object.assign(new Error('Payload demasiado grande'), {
+              statusCode: 413,
+            })
+          );
           req.destroy();
           return;
         }
@@ -249,7 +320,6 @@ function createPartnerBackend(options = {}) {
         'X-Last-Good-Millis': String(now),
       });
     } catch (err) {
-      // Polling contract: keep last good payload on error & mark stale
       if (cached) {
         const stalePayload = {
           ...cached.payload,
@@ -271,16 +341,21 @@ function createPartnerBackend(options = {}) {
   }
 
   function handlePartnerFeed(req, res, parsedUrl) {
-    const includeResolved =
-      parsedUrl.searchParams.get('includeResolved') === '1' ||
-      parsedUrl.searchParams.get('includeResolved') === 'true';
+    const statusFilter = parsedUrl.searchParams.get('status');
+    const normalizedFilter = statusFilter
+      ? normalizePartnerStatus(statusFilter)
+      : '';
 
-    const stmt = includeResolved
-      ? db.prepare('SELECT * FROM verifications ORDER BY verified_at_millis DESC')
-      : db.prepare(
-          "SELECT * FROM verifications WHERE status != 'resolved' ORDER BY verified_at_millis DESC"
-        );
-    const rows = stmt.all();
+    const rows = normalizedFilter
+      ? db
+          .prepare(
+            'SELECT * FROM verifications WHERE status = ? ORDER BY verified_at_millis DESC'
+          )
+          .all(normalizedFilter)
+      : db
+          .prepare('SELECT * FROM verifications ORDER BY verified_at_millis DESC')
+          .all();
+
     const events = rows.map(rowToEvent);
     const now = Date.now();
 
@@ -295,10 +370,11 @@ function createPartnerBackend(options = {}) {
 
   async function handleCreateOrUpsertVerification(req, res) {
     const body = await readJsonBody(req);
-    const status = String(body.status || '').trim();
-    if (!['existing', 'discarded', 'resolved'].includes(status)) {
+    const status = normalizePartnerStatus(body.status);
+    if (!status) {
       return sendJson(res, 400, {
-        error: "Campo 'status' inválido. Debe ser 'existing', 'discarded' o 'resolved'.",
+        error:
+          "Campo 'status' inválido. Debe ser 'validated', 'discarded' o 'solved'.",
       });
     }
 
@@ -316,7 +392,7 @@ function createPartnerBackend(options = {}) {
     }
 
     const severity = String(
-      body.severity || (status === 'discarded' ? 'none' : 'medium')
+      body.severity || (status === 'validated' ? 'medium' : 'none')
     ).trim();
     const subtype = String(body.subtype || '').trim();
     const wazeUuid = body.wazeUuid ? String(body.wazeUuid).trim() : null;
@@ -336,7 +412,7 @@ function createPartnerBackend(options = {}) {
       ? Number(body.reportedAtMillis)
       : null;
 
-    // Find matching active record by explicit id, wazeUuid, or proximity <= 50m of same category
+    // Match existing record by explicit id, wazeUuid, or proximity <= 50m of same category
     let existingRow = null;
     if (body.id) {
       existingRow = db
@@ -346,15 +422,13 @@ function createPartnerBackend(options = {}) {
     if (!existingRow && wazeUuid) {
       existingRow = db
         .prepare(
-          "SELECT * FROM verifications WHERE waze_uuid = ? AND status != 'resolved' ORDER BY verified_at_millis DESC LIMIT 1"
+          'SELECT * FROM verifications WHERE waze_uuid = ? ORDER BY verified_at_millis DESC LIMIT 1'
         )
         .get(wazeUuid);
     }
     if (!existingRow) {
       const sameCategoryRows = db
-        .prepare(
-          "SELECT * FROM verifications WHERE category = ? AND status != 'resolved'"
-        )
+        .prepare('SELECT * FROM verifications WHERE category = ?')
         .all(category);
       for (const candidate of sameCategoryRows) {
         const dist = haversineMeters(lat, lng, candidate.lat, candidate.lng);
@@ -449,8 +523,10 @@ function createPartnerBackend(options = {}) {
     }
 
     const body = await readJsonBody(req);
-    const status = body.status ? String(body.status).trim() : existingRow.status;
-    if (!['existing', 'discarded', 'resolved'].includes(status)) {
+    const status = body.status
+      ? normalizePartnerStatus(body.status)
+      : existingRow.status;
+    if (!status) {
       return sendJson(res, 400, { error: "Campo 'status' inválido." });
     }
 
@@ -565,4 +641,9 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createPartnerBackend, haversineMeters, isValidWazePartnerUrl };
+module.exports = {
+  createPartnerBackend,
+  haversineMeters,
+  isValidWazePartnerUrl,
+  normalizePartnerStatus,
+};

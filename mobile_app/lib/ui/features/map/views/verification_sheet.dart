@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../../../domain/models/hazard_models.dart';
+import '../../../../domain/models/pin_color_group.dart';
 
 class VerificationSheetResult {
   const VerificationSheetResult({
@@ -50,7 +51,7 @@ class _VerificationSheetState extends State<VerificationSheet> {
   void initState() {
     super.initState();
     final existing = widget.item.partnerEvent;
-    _status = existing?.status ?? VerificationStatus.existing;
+    _status = existing?.status ?? VerificationStatus.validated;
     _severity = (existing != null && existing.severity != SeverityLevel.none)
         ? existing.severity
         : SeverityLevel.medium;
@@ -102,7 +103,7 @@ class _VerificationSheetState extends State<VerificationSheet> {
     Navigator.of(context).pop(
       VerificationSheetResult(
         status: _status,
-        severity: _status == VerificationStatus.existing
+        severity: _status == VerificationStatus.validated
             ? _severity
             : SeverityLevel.none,
         notes: _notesCtrl.text.trim(),
@@ -115,9 +116,6 @@ class _VerificationSheetState extends State<VerificationSheet> {
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    final canResolve =
-        widget.item.isPartnerVerified &&
-        widget.item.partnerEvent?.status == VerificationStatus.existing;
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
@@ -171,52 +169,42 @@ class _VerificationSheetState extends State<VerificationSheet> {
                 ),
                 const SizedBox(height: 18),
                 Text(
-                  'Resultado de la inspección',
+                  'Estado del evento',
                   style: Theme.of(context).textTheme.labelLarge,
                 ),
                 const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _StatusChoiceCard(
-                        title: 'Existente',
-                        subtitle: 'Pin Verde',
-                        icon: Icons.check_circle_rounded,
-                        activeColor: const Color(0xFF2E7D32),
-                        selected: _status == VerificationStatus.existing,
-                        onTap: () => setState(
-                          () => _status = VerificationStatus.existing,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _StatusChoiceCard(
-                        title: 'Descartado',
-                        subtitle: 'Pin Morado (24h)',
-                        icon: Icons.cancel_rounded,
-                        activeColor: const Color(0xFF7B1FA2),
-                        selected: _status == VerificationStatus.discarded,
-                        onTap: () => setState(
-                          () => _status = VerificationStatus.discarded,
-                        ),
-                      ),
-                    ),
-                  ],
+                _StatusChoiceCard(
+                  title: 'Validado',
+                  subtitle: 'Peligro confirmado en terreno',
+                  icon: Icons.verified_rounded,
+                  activeColor: PinColorGroup.validated.representativeColor,
+                  selected: _status == VerificationStatus.validated,
+                  onTap: () =>
+                      setState(() => _status = VerificationStatus.validated),
                 ),
-                if (canResolve) ...[
-                  const SizedBox(height: 8),
-                  _StatusChoiceCard(
-                    title: 'Marcar como Reparado / Resuelto',
-                    subtitle: 'Retira el peligro solucionado del feed activo',
-                    icon: Icons.task_alt_rounded,
-                    activeColor: const Color(0xFF0277BD),
-                    selected: _status == VerificationStatus.resolved,
-                    onTap: () =>
-                        setState(() => _status = VerificationStatus.resolved),
-                  ),
-                ],
-                if (_status == VerificationStatus.existing) ...[
+                const SizedBox(height: 8),
+                _StatusChoiceCard(
+                  title: 'Descartado',
+                  subtitle:
+                      'No existe en terreno · ignora reportes iguales 24 h',
+                  icon: Icons.cancel_rounded,
+                  activeColor: PinColorGroup.discarded.representativeColor,
+                  selected: _status == VerificationStatus.discarded,
+                  onTap: () =>
+                      setState(() => _status = VerificationStatus.discarded),
+                ),
+                const SizedBox(height: 8),
+                _StatusChoiceCard(
+                  title: 'Solucionado',
+                  subtitle:
+                      'Reparado o despejado · ignora reportes iguales 24 h',
+                  icon: Icons.task_alt_rounded,
+                  activeColor: PinColorGroup.solved.representativeColor,
+                  selected: _status == VerificationStatus.solved,
+                  onTap: () =>
+                      setState(() => _status = VerificationStatus.solved),
+                ),
+                if (_status == VerificationStatus.validated) ...[
                   const SizedBox(height: 16),
                   Text(
                     'Severidad observada en terreno',
@@ -325,16 +313,19 @@ class _VerificationSheetState extends State<VerificationSheet> {
                   onPressed: _submit,
                   style: FilledButton.styleFrom(
                     backgroundColor: switch (_status) {
-                      VerificationStatus.existing => const Color(0xFF2E7D32),
-                      VerificationStatus.discarded => const Color(0xFF7B1FA2),
-                      VerificationStatus.resolved => const Color(0xFF0277BD),
+                      VerificationStatus.validated =>
+                        PinColorGroup.validated.representativeColor,
+                      VerificationStatus.discarded =>
+                        PinColorGroup.discarded.representativeColor,
+                      VerificationStatus.solved =>
+                        PinColorGroup.solved.representativeColor,
                     },
                     padding: const EdgeInsets.symmetric(vertical: 14),
                   ),
                   icon: const Icon(Icons.save_rounded),
-                  label: const Text(
-                    'Guardar en Repositorio del Partner',
-                    style: TextStyle(fontWeight: FontWeight.bold),
+                  label: Text(
+                    'Guardar como ${_status.label}',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),
               ],
@@ -388,7 +379,7 @@ class _StatusChoiceCard extends StatelessWidget {
               color: selected ? activeColor : Colors.grey.shade600,
               size: 24,
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
