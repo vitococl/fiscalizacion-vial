@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../../../domain/models/hazard_models.dart';
 
-/// Pin en forma de gota invertida con borde blanco, sombra para contraste sobre
-/// la cartografía de Waze, ícono representativo del peligro e insignia de estado.
+/// Pin en forma de gota invertida con ícono de peligro, insignia de estado
+/// o contador de reportes cercanos (`×N`).
 class HazardPinWidget extends StatelessWidget {
   const HazardPinWidget({
     super.key,
@@ -24,7 +24,7 @@ class HazardPinWidget extends StatelessWidget {
     Color badgeColor = const Color(0xFF37474F);
 
     if (item.isPartnerVerified) {
-      switch (item.partnerEvent?.status) {
+      switch (item.status) {
         case VerificationStatus.validated:
           badgeIcon = Icons.check_rounded;
           badgeColor = const Color(0xFF4A148C);
@@ -42,6 +42,8 @@ class HazardPinWidget extends StatelessWidget {
       badgeColor = const Color(0xFF37474F);
     }
 
+    final showCountPill = item.nearbyReportsCount > 1;
+
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
@@ -51,7 +53,7 @@ class HazardPinWidget extends StatelessWidget {
         curve: Curves.easeOutBack,
         alignment: Alignment.bottomCenter,
         child: SizedBox(
-          width: 46,
+          width: 48,
           height: 54,
           child: Stack(
             clipBehavior: Clip.none,
@@ -88,7 +90,31 @@ class HazardPinWidget extends StatelessWidget {
                   color: item.iconColor,
                 ),
               ),
-              if (badgeIcon != null)
+              if (showCountPill)
+                Positioned(
+                  top: -4,
+                  right: -2,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4.5,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0F172A),
+                      borderRadius: BorderRadius.circular(99),
+                      border: Border.all(color: Colors.white, width: 1.4),
+                    ),
+                    child: Text(
+                      '×${item.nearbyReportsCount}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                )
+              else if (badgeIcon != null)
                 Positioned(
                   top: -2,
                   right: 2,

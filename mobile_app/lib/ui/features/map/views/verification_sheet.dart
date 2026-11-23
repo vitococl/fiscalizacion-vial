@@ -2,21 +2,29 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:latlong2/latlong.dart';
 
+import '../../../../domain/models/hazard_category.dart';
 import '../../../../domain/models/hazard_models.dart';
 import '../../../../domain/models/pin_color_group.dart';
 
 class VerificationSheetResult {
   const VerificationSheetResult({
+    required this.category,
     required this.status,
     required this.severity,
+    required this.street,
+    required this.city,
     required this.notes,
     required this.vehicleId,
     this.photoBase64,
   });
 
+  final HazardCategory category;
   final VerificationStatus status;
   final SeverityLevel severity;
+  final String street;
+  final String city;
   final String notes;
   final String vehicleId;
   final String? photoBase64;
@@ -25,11 +33,14 @@ class VerificationSheetResult {
 class VerificationSheet extends StatefulWidget {
   const VerificationSheet({
     super.key,
-    required this.item,
+    this.existingItem,
+    required this.targetPosition,
     required this.defaultVehicleId,
   });
 
-  final MapHazardItem item;
+  /// `null` cuando el fiscalizador crea un nuevo hallazgo propio en terreno (3.3).
+  final MapHazardItem? existingItem;
+  final LatLng targetPosition;
   final String defaultVehicleId;
 
   @override
@@ -40,32 +51,42 @@ class _VerificationSheetState extends State<VerificationSheet> {
   final _formKey = GlobalKey<FormState>();
   final _picker = ImagePicker();
 
+  late HazardCategory _category;
   late VerificationStatus _status;
   late SeverityLevel _severity;
+  late final TextEditingController _streetCtrl;
+  late final TextEditingController _cityCtrl;
   late final TextEditingController _vehicleCtrl;
   late final TextEditingController _notesCtrl;
   String? _photoBase64;
   bool _pickingImage = false;
 
+  bool get _isNewFieldReport => widget.existingItem == null;
+
   @override
   void initState() {
     super.initState();
-    final existing = widget.item.partnerEvent;
-    _status = existing?.status ?? VerificationStatus.validated;
-    _severity = (existing != null && existing.severity != SeverityLevel.none)
-        ? existing.severity
+    final item = widget.existingItem;
+    _category = item?.category ?? HazardCategory.pothole;
+    _status = item?.status ?? VerificationStatus.validated;
+    _severity = (item != null && item.severity != SeverityLevel.none)
+        ? item.severity
         : SeverityLevel.medium;
+    _streetCtrl = TextEditingController(text: item?.street ?? '');
+    _cityCtrl = TextEditingController(text: item?.city ?? '');
     _vehicleCtrl = TextEditingController(
-      text: (existing != null && existing.vehicleId.isNotEmpty)
-          ? existing.vehicleId
+      text: (item != null && item.vehicleId.isNotEmpty)
+          ? item.vehicleId
           : widget.defaultVehicleId,
     );
-    _notesCtrl = TextEditingController(text: existing?.notes ?? '');
-    _photoBase64 = existing?.photoBase64;
+    _notesCtrl = TextEditingController(text: item?.notes ?? '');
+    _photoBase64 = item?.photoBase64;
   }
 
   @override
   void dispose() {
+    _streetCtrl.dispose();
+    _cityCtrl.dispose();
     _vehicleCtrl.dispose();
     _notesCtrl.dispose();
     super.dispose();
@@ -102,10 +123,13 @@ class _VerificationSheetState extends State<VerificationSheet> {
     if (!_formKey.currentState!.validate()) return;
     Navigator.of(context).pop(
       VerificationSheetResult(
+        category: _category,
         status: _status,
         severity: _status == VerificationStatus.validated
             ? _severity
             : SeverityLevel.none,
+        street: _streetCtrl.text.trim(),
+        city: _cityCtrl.text.trim(),
         notes: _notesCtrl.text.trim(),
         vehicleId: _vehicleCtrl.text.trim(),
         photoBase64: _photoBase64,
@@ -116,6 +140,9 @@ class _VerificationSheetState extends State<VerificationSheet> {
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final item = widget.existingItem;
+    final coordsLabel =
+        '${widget.targetPosition.latitude.toStringAsFixed(5)}, ${widget.targetPosition.longitude.toStringAsFixed(5)}';
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
@@ -142,9 +169,11 @@ class _VerificationSheetState extends State<VerificationSheet> {
                 Row(
                   children: [
                     CircleAvatar(
-                      backgroundColor: widget.item.pinColor,
-                      foregroundColor: widget.item.iconColor,
-                      child: Icon(widget.item.category.icon),
+                      backgroundColor:
+                          item?.pinColor ??
+                          PinColorGroup.validated.representativeColor,
+                      foregroundColor: item?.iconColor ?? Colors.white,
+                      child: Icon(_category.icon),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -152,12 +181,16 @@ class _VerificationSheetState extends State<VerificationSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Registro de Fiscalización en Terreno',
+                            _isNewFieldReport
+                                ? 'Nuevo Hallazgo en Terreno'
+                                : 'Fiscalización en Terreno',
                             style: Theme.of(context).textTheme.titleMedium
                                 ?.copyWith(fontWeight: FontWeight.bold),
                           ),
                           Text(
-                            '${widget.item.displayTitle} · ${widget.item.displaySubtitle}',
+                            _isNewFieldReport
+                                ? 'Ubicación: $coordsLabel'
+                                : '${item!.displayTitle} · ${item.displaySubtitle}',
                             style: Theme.of(context).textTheme.bodySmall,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -167,7 +200,61 @@ class _VerificationSheetState extends State<VerificationSheet> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 18),
+                if (_isNewFieldReport) ...[
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<HazardCategory>(
+                    initialValue: _category,
+                    decoration: const InputDecoration(
+                      labelText: 'Tipo de peligro detectado',
+                      prefixIcon: Icon(Icons.category_rounded),
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: [
+                      for (final cat in HazardCategory.values)
+                        DropdownMenuItem(
+                          value: cat,
+                          child: Row(
+                            children: [
+                              Icon(cat.icon, size: 18),
+                              const SizedBox(width: 8),
+                              Text(cat.fullLabel),
+                            ],
+                          ),
+                        ),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) setState(() => _category = val);
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: _streetCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Calle / Referencia (opcional)',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextFormField(
+                          controller: _cityCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Comuna (opcional)',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 16),
                 Text(
                   'Estado del evento',
                   style: Theme.of(context).textTheme.labelLarge,
@@ -182,22 +269,22 @@ class _VerificationSheetState extends State<VerificationSheet> {
                   onTap: () =>
                       setState(() => _status = VerificationStatus.validated),
                 ),
-                const SizedBox(height: 8),
-                _StatusChoiceCard(
-                  title: 'Descartado',
-                  subtitle:
-                      'No existe en terreno · ignora reportes iguales 24 h',
-                  icon: Icons.cancel_rounded,
-                  activeColor: PinColorGroup.discarded.representativeColor,
-                  selected: _status == VerificationStatus.discarded,
-                  onTap: () =>
-                      setState(() => _status = VerificationStatus.discarded),
-                ),
+                if (!_isNewFieldReport) ...[
+                  const SizedBox(height: 8),
+                  _StatusChoiceCard(
+                    title: 'Descartado',
+                    subtitle: 'No existe en terreno · ignora iguales por 24 h',
+                    icon: Icons.cancel_rounded,
+                    activeColor: PinColorGroup.discarded.representativeColor,
+                    selected: _status == VerificationStatus.discarded,
+                    onTap: () =>
+                        setState(() => _status = VerificationStatus.discarded),
+                  ),
+                ],
                 const SizedBox(height: 8),
                 _StatusChoiceCard(
                   title: 'Solucionado',
-                  subtitle:
-                      'Reparado o despejado · ignora reportes iguales 24 h',
+                  subtitle: 'Reparado o despejado · ignora iguales por 24 h',
                   icon: Icons.task_alt_rounded,
                   activeColor: PinColorGroup.solved.representativeColor,
                   selected: _status == VerificationStatus.solved,

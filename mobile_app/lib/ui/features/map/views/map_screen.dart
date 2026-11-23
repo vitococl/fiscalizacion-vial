@@ -73,6 +73,22 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
+  Future<void> _centerOnVehicleGps() async {
+    final pos = await widget.viewModel.refreshVehicleLocation();
+    if (!mounted) return;
+    if (pos == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Activa el GPS o concede permiso de ubicación al dispositivo.',
+          ),
+        ),
+      );
+      return;
+    }
+    _mapController.move(pos, 17.0);
+  }
+
   void _zoomToHazard(MapHazardItem item, {double targetZoom = 18.0}) {
     widget.viewModel.selectItem(item);
     _mapController.move(item.position, targetZoom);
@@ -84,7 +100,16 @@ class _MapScreenState extends State<MapScreen> {
     _mapController.move(camera.center, nextZoom);
   }
 
-  Future<void> _openVerificationSheet(MapHazardItem item) async {
+  Future<void> _openVerificationOrNewReportSheet({
+    MapHazardItem? existingItem,
+    LatLng? customCoordinates,
+  }) async {
+    final targetPos =
+        existingItem?.position ??
+        customCoordinates ??
+        widget.viewModel.vehiclePosition ??
+        _mapController.camera.center;
+
     final result = await showModalBottomSheet<VerificationSheetResult>(
       context: context,
       isScrollControlled: true,
@@ -93,30 +118,47 @@ class _MapScreenState extends State<MapScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (_) => VerificationSheet(
-        item: item,
+        existingItem: existingItem,
+        targetPosition: targetPos,
         defaultVehicleId: widget.viewModel.settings?.vehicleId ?? 'MOVIL-01',
       ),
     );
 
     if (result == null || !mounted) return;
 
-    await widget.viewModel.submitVerification(
-      target: item,
-      status: result.status,
-      severity: result.severity,
-      notes: result.notes,
-      vehicleId: result.vehicleId,
-      photoBase64: result.photoBase64,
-    );
+    try {
+      final queuedOffline = await widget.viewModel.submitEvent(
+        existingTarget: existingItem,
+        position: targetPos,
+        category: result.category,
+        status: result.status,
+        severity: result.severity,
+        street: result.street,
+        city: result.city,
+        notes: result.notes,
+        vehicleId: result.vehicleId,
+        photoBase64: result.photoBase64,
+      );
 
-    if (!mounted) return;
-    final msg = switch (result.status) {
-      VerificationStatus.validated =>
-        'Evento registrado como Validado en el feed del Partner.',
-      VerificationStatus.discarded => 'Evento registrado como Descartado (se ignorarán reportes iguales por 24 h).',
-      VerificationStatus.solved => 'Evento registrado como Solucionado (se ignorarán reportes iguales por 24 h).',
-    };
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      if (!mounted) return;
+      final baseMsg = switch (result.status) {
+        VerificationStatus.validated => 'Registrado como Validado',
+        VerificationStatus.discarded =>
+          'Registrado como Descartado (ignora iguales por 24 h)',
+        VerificationStatus.solved =>
+          'Registrado como Solucionado (ignora iguales por 24 h)',
+      };
+      final fullMsg = queuedOffline
+          ? '$baseMsg · Guardado en cola local (sin señal).'
+          : '$baseMsg en la API del Partner.';
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(fullMsg)));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(backgroundColor: Colors.red.shade800, content: Text('$e')),
+      );
+    }
   }
 
   Future<void> _openSettingsSheet() async {
@@ -132,7 +174,7 @@ class _MapScreenState extends State<MapScreen> {
       ),
       builder: (_) => SettingsSheet(
         currentSettings: current,
-        isPartnerOnline: widget.viewModel.isPartnerBackendOnline,
+        isBackendOnline: widget.viewModel.isBackendOnline,
         pendingOfflineCount: widget.viewModel.pendingOfflineCount,
       ),
     );
@@ -152,6 +194,7 @@ class _MapScreenState extends State<MapScreen> {
       ),
       builder: (_) => HazardsListSheet(
         items: widget.viewModel.filteredItems,
+        vehiclePosition: widget.viewModel.vehiclePosition,
         onSelectHazard: (item) => _zoomToHazard(item, targetZoom: 17.8),
       ),
     );
@@ -173,11 +216,12 @@ class _MapScreenState extends State<MapScreen> {
         final orderedItems = vm.mapOrderedFilteredItems;
         final showPoly = vm.settings?.showPolygonOutline ?? true;
         final polyPts = vm.polygonPoints;
+        final vehiclePos = vm.vehiclePosition;
 
         return Scaffold(
           body: Stack(
             children: [
-              // 1. Mapa base oficial Waze con norte siempre arriba (sin rotación)
+              // 1. Mapa oficial Waze (Norte siempre arriba; toque largo permite reportar hallazgo en ese punto)
               FlutterMap(
                 mapController: _mapController,
                 options: MapOptions(
@@ -194,6 +238,9 @@ class _MapScreenState extends State<MapScreen> {
                     _onViewModelChanged();
                   },
                   onTap: (_, _) => vm.selectItem(null),
+                  onLongPress: (_, latLng) => _openVerificationOrNewReportSheet(
+                    customCoordinates: latLng,
+                  ),
                 ),
                 children: [
                   TileLayer(
@@ -219,13 +266,44 @@ class _MapScreenState extends State<MapScreen> {
                         ),
                       ],
                     ),
+                  if (vehiclePos != null)
+                    MarkerLayer(
+                      markers: [
+                        Marker(
+                          point: vehiclePos,
+                          width: 34,
+                          height: 34,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0288D1)
+                                  .withValues(alpha: 0.25),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Center(
+                              child: Container(
+                                width: 16,
+                                height: 16,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF01579B),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: Colors.white,
+                                    width: 2.5,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   MarkerLayer(
                     markers: [
                       for (final item in orderedItems)
                         Marker(
                           key: ValueKey(item.id),
                           point: item.position,
-                          width: 46,
+                          width: 48,
                           height: 54,
                           alignment: Alignment.topCenter,
                           child: HazardPinWidget(
@@ -256,7 +334,7 @@ class _MapScreenState extends State<MapScreen> {
                 ],
               ),
 
-              // 2. Barra superior de estado y paneles de filtrado por estado y tipo de peligro
+              // 2. Barra superior y filtros
               SafeArea(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -294,15 +372,20 @@ class _MapScreenState extends State<MapScreen> {
                                       ),
                                     ),
                                     Text(
-                                      vm.isWazeStale
-                                          ? 'Datos sin actualizar · última lectura ${_formatUpdateClock(vm.lastSuccessfulUpdate)}'
+                                      vm.isStaleOrOffline
+                                          ? (vm.errorMessage != null &&
+                                                    vm.errorMessage!.contains(
+                                                      '401',
+                                                    )
+                                                ? vm.errorMessage!
+                                                : 'Caché / Cola (${vm.pendingOfflineCount} pend.) · últ. ${_formatUpdateClock(vm.lastSuccessfulUpdate)}')
                                           : 'En vivo · act. ${_formatUpdateClock(vm.lastSuccessfulUpdate)} · ${vm.settings?.vehicleId ?? "MOVIL"}',
                                       style: TextStyle(
                                         fontSize: 11,
-                                        color: vm.isWazeStale
+                                        color: vm.isStaleOrOffline
                                             ? const Color(0xFFD84315)
                                             : Colors.grey.shade700,
-                                        fontWeight: vm.isWazeStale
+                                        fontWeight: vm.isStaleOrOffline
                                             ? FontWeight.w700
                                             : FontWeight.normal,
                                       ),
@@ -327,7 +410,7 @@ class _MapScreenState extends State<MapScreen> {
                                 ),
                               ),
                               IconButton(
-                                tooltip: 'Actualizar ahora',
+                                tooltip: 'Actualizar y sincronizar cola',
                                 visualDensity: VisualDensity.compact,
                                 onPressed: vm.isRefreshing
                                     ? null
@@ -343,7 +426,7 @@ class _MapScreenState extends State<MapScreen> {
                                     : const Icon(Icons.refresh_rounded),
                               ),
                               IconButton(
-                                tooltip: 'Configurar feeds',
+                                tooltip: 'Configurar API y móvil',
                                 visualDensity: VisualDensity.compact,
                                 onPressed: _openSettingsSheet,
                                 icon: const Icon(Icons.settings_rounded),
@@ -353,45 +436,6 @@ class _MapScreenState extends State<MapScreen> {
                         ),
                       ),
                     ),
-                    if (vm.isWazeStale && vm.errorMessage != null)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 2,
-                        ),
-                        child: Material(
-                          color: const Color(0xFFFFF3E0),
-                          borderRadius: BorderRadius.circular(10),
-                          elevation: 2,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 6,
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(
-                                  Icons.warning_amber_rounded,
-                                  size: 17,
-                                  color: Color(0xFFE65100),
-                                ),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    'Mostrando últimos datos válidos (${vm.errorMessage})',
-                                    style: const TextStyle(
-                                      fontSize: 11.5,
-                                      color: Color(0xFFBF360C),
-                                    ),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
                     if (_showFiltersPanel) ...[
                       _StateFilterStrip(viewModel: vm),
                       const SizedBox(height: 4),
@@ -401,10 +445,28 @@ class _MapScreenState extends State<MapScreen> {
                 ),
               ),
 
-              // 3. Controles flotantes del mapa (Norte fijo, Ver polígono completo, Zoom +/-, Lista)
+              // 3. Botón izquierdo para reportar nuevo hallazgo directo desde el móvil (3.3)
+              if (vm.selectedItem == null)
+                Positioned(
+                  left: 12,
+                  bottom: 36,
+                  child: FloatingActionButton.extended(
+                    heroTag: 'btn_new_field_report',
+                    backgroundColor: const Color(0xFF0277BD),
+                    foregroundColor: Colors.white,
+                    onPressed: () => _openVerificationOrNewReportSheet(),
+                    icon: const Icon(Icons.add_location_alt_rounded),
+                    label: const Text(
+                      'Reportar hallazgo',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+
+              // 4. Controles flotantes derechos (Norte fijo, Mi GPS, Polígono, Zoom +/-, Lista)
               Positioned(
                 right: 12,
-                bottom: vm.selectedItem != null ? 245 : 28,
+                bottom: vm.selectedItem != null ? 255 : 28,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -440,6 +502,15 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                     ),
                     const SizedBox(height: 8),
+                    FloatingActionButton.small(
+                      heroTag: 'btn_my_gps',
+                      tooltip: 'Centrar en mi ubicación GPS',
+                      backgroundColor: Colors.white,
+                      foregroundColor: const Color(0xFF01579B),
+                      onPressed: _centerOnVehicleGps,
+                      child: const Icon(Icons.my_location_rounded),
+                    ),
+                    const SizedBox(height: 6),
                     FloatingActionButton.small(
                       heroTag: 'btn_fit_polygon',
                       tooltip: 'Zoom out a todo el polígono',
@@ -479,7 +550,7 @@ class _MapScreenState extends State<MapScreen> {
                 ),
               ),
 
-              // 4. Ficha inferior de detalle / navegación Waze / verificación en terreno
+              // 5. Ficha inferior de detalle / navegación Waze / cambio de estado
               if (vm.selectedItem != null)
                 Align(
                   alignment: Alignment.bottomCenter,
@@ -487,6 +558,9 @@ class _MapScreenState extends State<MapScreen> {
                     top: false,
                     child: HazardDetailCard(
                       item: vm.selectedItem!,
+                      distanceFromVehicleMeters: vm.distanceFromVehicleMeters(
+                        vm.selectedItem!.position,
+                      ),
                       onClose: () => vm.selectItem(null),
                       onZoomToEvent: () =>
                           _zoomToHazard(vm.selectedItem!, targetZoom: 18.2),
@@ -504,8 +578,9 @@ class _MapScreenState extends State<MapScreen> {
                           );
                         }
                       },
-                      onVerifyTap: () =>
-                          _openVerificationSheet(vm.selectedItem!),
+                      onVerifyTap: () => _openVerificationOrNewReportSheet(
+                        existingItem: vm.selectedItem,
+                      ),
                     ),
                   ),
                 ),
@@ -522,7 +597,7 @@ class _MapScreenState extends State<MapScreen> {
                           children: [
                             CircularProgressIndicator(),
                             SizedBox(height: 12),
-                            Text('Cargando feeds de Waze y Partner...'),
+                            Text('Cargando feed consolidado...'),
                           ],
                         ),
                       ),

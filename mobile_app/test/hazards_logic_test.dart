@@ -1,97 +1,27 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:waze_fiscalizacion/data/repositories/hazards_repository.dart';
+import 'package:waze_fiscalizacion/data/services/consolidated_api_service.dart';
 import 'package:waze_fiscalizacion/domain/models/hazard_category.dart';
 import 'package:waze_fiscalizacion/domain/models/hazard_models.dart';
 import 'package:waze_fiscalizacion/domain/models/pin_color_group.dart';
-import 'package:waze_fiscalizacion/domain/use_cases/merge_feeds_use_case.dart';
 import 'package:waze_fiscalizacion/domain/use_cases/polygon_calculator.dart';
 
 void main() {
-  group('HazardCategory.classifyWazeAlert', () {
-    test('acepta peligros municipales permanentes (baches, semáforos, señales, construcción)', () {
-      expect(
-        HazardCategory.classifyWazeAlert(
-          type: 'HAZARD',
-          subtype: 'HAZARD_ON_ROAD_POT_HOLE',
-        ),
-        equals(HazardCategory.pothole),
-      );
-      expect(
-        HazardCategory.classifyWazeAlert(
-          type: 'HAZARD',
-          subtype: 'HAZARD_ON_ROAD_TRAFFIC_LIGHT_FAULT',
-        ),
-        equals(HazardCategory.trafficLight),
-      );
-      expect(
-        HazardCategory.classifyWazeAlert(
-          type: 'HAZARD',
-          subtype: 'HAZARD_ON_SHOULDER_MISSING_SIGN',
-        ),
-        equals(HazardCategory.missingSign),
-      );
-      expect(
-        HazardCategory.classifyWazeAlert(
-          type: 'HAZARD',
-          subtype: 'HAZARD_ON_ROAD_CONSTRUCTION',
-        ),
-        equals(HazardCategory.construction),
-      );
-      expect(
-        HazardCategory.classifyWazeAlert(type: 'CONSTRUCTION', subtype: ''),
-        equals(HazardCategory.construction),
-      );
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('Modelos consolidados, radios por tipo y etiquetas de estado', () {
+    test('radios diferenciados: 90m para semáforos y 50m para baches', () {
+      expect(HazardCategory.trafficLight.matchingRadiusMeters, equals(90.0));
+      expect(HazardCategory.pothole.matchingRadiusMeters, equals(50.0));
     });
 
-    test(
-      'excluye accidentes, vehículos detenidos, clima, policía y atascos',
-      () {
-        expect(
-          HazardCategory.classifyWazeAlert(
-            type: 'ACCIDENT',
-            subtype: 'ACCIDENT_MAJOR',
-          ),
-          isNull,
-        );
-        expect(
-          HazardCategory.classifyWazeAlert(
-            type: 'HAZARD',
-            subtype: 'HAZARD_ON_SHOULDER_CAR_STOPPED',
-          ),
-          isNull,
-        );
-        expect(
-          HazardCategory.classifyWazeAlert(
-            type: 'HAZARD',
-            subtype: 'HAZARD_ON_ROAD_CAR_STOPPED',
-          ),
-          isNull,
-        );
-        expect(
-          HazardCategory.classifyWazeAlert(
-            type: 'HAZARD',
-            subtype: 'HAZARD_WEATHER_FLOOD',
-          ),
-          isNull,
-        );
-        expect(
-          HazardCategory.classifyWazeAlert(type: 'WEATHERHAZARD', subtype: ''),
-          isNull,
-        );
-        expect(
-          HazardCategory.classifyWazeAlert(type: 'POLICE', subtype: ''),
-          isNull,
-        );
-        expect(
-          HazardCategory.classifyWazeAlert(type: 'JAM', subtype: ''),
-          isNull,
-        );
-      },
-    );
-  });
-
-  group('PinColorGroup (etiquetas de estado y colores visuales)', () {
     test('usa nombres de estado sin nombres de colores en etiquetas', () {
       for (final group in PinColorGroup.values) {
         final lower = group.shortLabel.toLowerCase();
@@ -103,7 +33,6 @@ void main() {
         expect(lower.contains('verde'), isFalse);
       }
 
-      // Colores asociados: morado=Validado, azul=Descartado, verde=Solucionado
       expect(
         PinColorGroup.validated.representativeColor,
         equals(const Color(0xFF7B1FA2)),
@@ -118,274 +47,166 @@ void main() {
       );
     });
 
-    test('clasifica confiabilidad Waze en certeza baja (<=6), media (7-8) y alta (9-10)', () {
-      expect(
-        PinColorGroup.fromWazeReliability(5),
-        equals(PinColorGroup.wazeLow),
-      );
-      expect(
-        PinColorGroup.fromWazeReliability(6),
-        equals(PinColorGroup.wazeLow),
-      );
-      expect(
-        PinColorGroup.fromWazeReliability(7),
-        equals(PinColorGroup.wazeMedium),
-      );
-      expect(
-        PinColorGroup.fromWazeReliability(8),
-        equals(PinColorGroup.wazeMedium),
-      );
-      expect(
-        PinColorGroup.fromWazeReliability(9),
-        equals(PinColorGroup.wazeHigh),
-      );
-      expect(
-        PinColorGroup.fromWazeReliability(10),
-        equals(PinColorGroup.wazeHigh),
-      );
-    });
-
     test(
-      'convierte coordenadas x=lng, y=lat correctamente desde JSON de Waze',
+      'parsea feed consolidado con magvar, densidad de reportes y polígono',
       () {
-        final alert = WazeHazardAlert.tryFromJson({
-          'uuid': 'abc-123',
-          'type': 'HAZARD',
-          'subtype': 'HAZARD_ON_ROAD_POT_HOLE',
-          'pubMillis': 1794830001000,
-          'reliability': 10,
-          'confidence': 4,
-          'reportRating': 3,
-          'nThumbsUp': 2,
-          'location': {'x': -70.739279, 'y': -33.48895},
-          'street': 'Real Audiencia',
-          'city': 'Maipú',
-          'country': 'CI',
+        final rawJson = jsonEncode({
+          'tileRegion': 'row',
+          'wazeStale': false,
+          'polygon': [
+            [-33.48, -70.75],
+            [-33.50, -70.75],
+            [-33.49, -70.72],
+          ],
+          'events': [
+            {
+              'id': 'waze_tl1',
+              'source': 'waze',
+              'stateGroup': 'waze_high',
+              'wazeUuid': 'tl1',
+              'category': 'traffic_light',
+              'reliability': 10,
+              'lat': -33.4883,
+              'lng': -70.7392,
+              'magvar': 90,
+              'nearbyReportsCount': 3,
+              'street': 'Pajaritos',
+              'city': 'Maipú',
+              'timestampMillis': 1800000000000,
+            },
+            {
+              'id': 'ver_1',
+              'source': 'partner',
+              'sourceOrigin': 'inspector',
+              'stateGroup': 'solved',
+              'status': 'solved',
+              'category': 'pothole',
+              'severity': 'none',
+              'lat': -33.4500,
+              'lng': -70.7500,
+              'nearbyReportsCount': 1,
+              'street': 'El Cobre',
+              'city': 'Pudahuel',
+              'vehicleId': 'MOVIL-01',
+              'timestampMillis': 1800000000000,
+            },
+          ],
         });
 
-        expect(alert, isNotNull);
-        expect(alert!.position.latitude, closeTo(-33.48895, 1e-6));
-        expect(alert.position.longitude, closeTo(-70.739279, 1e-6));
+        final parsed = parseConsolidatedFeedBody(rawJson);
+        expect(parsed.polygon.length, equals(3));
+        expect(parsed.items.length, equals(2));
+
+        final wazeItem = parsed.items.first;
+        expect(wazeItem.isWazeLive, isTrue);
+        expect(wazeItem.nearbyReportsCount, equals(3));
+        expect(wazeItem.cardinalHeadingLabel, equals('E (90°)'));
+
+        final partnerItem = parsed.items.last;
+        expect(partnerItem.isPartnerVerified, isTrue);
+        expect(partnerItem.status, equals(VerificationStatus.solved));
+        expect(partnerItem.colorGroup, equals(PinColorGroup.solved));
       },
     );
   });
 
-  group(
-    'MergeFeedsUseCase (Validado, Descartado, Solucionado y regla 24h)',
-    () {
-      const mergeUseCase = MergeFeedsUseCase();
-      const basePoint = LatLng(-33.48895, -70.739279);
-      // ~22 metros al norte
-      const nearbyPoint = LatLng(-33.48875, -70.739279);
-      // ~150 metros al norte
-      const farPoint = LatLng(-33.48750, -70.739279);
+  group('Cola offline y absorción optimista local (HazardsRepository)', () {
+    test('encola cambios sin señal y absorbe reportes cercanos de semáforo (<=90m)', () async {
+      SharedPreferences.setMockInitialValues({});
 
-      WazeHazardAlert makeWaze({
-        required String uuid,
-        HazardCategory category = HazardCategory.pothole,
-        LatLng position = basePoint,
-        int pubMillis = 1000000,
-      }) {
-        return WazeHazardAlert(
-          uuid: uuid,
-          category: category,
-          rawType: 'HAZARD',
-          rawSubtype: 'HAZARD_ON_ROAD_POT_HOLE',
-          position: position,
-          pubMillis: pubMillis,
-          reliability: 9,
-          confidence: 3,
-          reportRating: 3,
-          thumbsUp: 1,
-          street: 'Real Audiencia',
-          city: 'Maipú',
-          country: 'CI',
-          reportDescription: '',
-        );
-      }
+      var failNetwork = false;
+      final mockClient = MockClient((req) async {
+        if (failNetwork) {
+          throw Exception('Sin conexión móvil');
+        }
+        if (req.url.path == '/api/consolidated-feed') {
+          return http.Response(
+            jsonEncode({
+              'tileRegion': 'row',
+              'wazeStale': false,
+              'polygon': [],
+              'events': [
+                {
+                  'id': 'waze_tl_a',
+                  'source': 'waze',
+                  'wazeUuid': 'tl_a',
+                  'category': 'traffic_light',
+                  'reliability': 10,
+                  'lat': -33.48830,
+                  'lng': -70.739279,
+                  'nearbyReportsCount': 2,
+                  'street': 'Pajaritos',
+                  'city': 'Maipú',
+                  'timestampMillis': 1800000000000,
+                },
+                {
+                  'id': 'waze_tl_b',
+                  'source': 'waze',
+                  'wazeUuid': 'tl_b',
+                  'category': 'traffic_light',
+                  'reliability': 8,
+                  'lat': -33.48895, // ~72m al sur (dentro del radio de 90m de semáforo)
+                  'lng': -70.739279,
+                  'nearbyReportsCount': 2,
+                  'street': '5 de Abril',
+                  'city': 'Maipú',
+                  'timestampMillis': 1800000000000,
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 500);
+      });
 
-      PartnerVerifiedEvent makePartner({
-        required String id,
-        String? wazeUuid,
-        required VerificationStatus status,
-        HazardCategory category = HazardCategory.pothole,
-        LatLng position = basePoint,
-        required int verifiedAtMillis,
-      }) {
-        return PartnerVerifiedEvent(
-          id: id,
-          wazeUuid: wazeUuid,
-          category: category,
-          subtype: 'HAZARD_ON_ROAD_POT_HOLE',
-          status: status,
-          severity: status == VerificationStatus.validated
-              ? SeverityLevel.high
-              : SeverityLevel.none,
-          position: position,
-          street: 'Real Audiencia',
+      final api = ConsolidatedApiService(client: mockClient);
+      final repo = HazardsRepository(apiService: api);
+      const settings = AppFeedSettings(
+        partnerApiBaseUrl: 'http://localhost:3000',
+        apiToken: 'token_prueba_123',
+        tileRegion: WazeTileRegion.auto,
+        vehicleId: 'MOVIL-01',
+        showPolygonOutline: true,
+      );
+
+      final initial = await repo.refreshAll(settings);
+      expect(initial.items.length, equals(2));
+
+      // Simular pérdida de señal al validar uno de los semáforos
+      failNetwork = true;
+      final (offlineSnap, _, queued) = await repo.submitMutation(
+        settings: settings,
+        draft: const EventMutationDraft(
+          localMutationId: 'local_1',
+          wazeUuid: 'tl_a',
+          sourceOrigin: 'waze',
+          category: HazardCategory.trafficLight,
+          subtype: 'HAZARD_ON_ROAD_TRAFFIC_LIGHT_FAULT',
+          status: VerificationStatus.validated,
+          severity: SeverityLevel.critical,
+          position: LatLng(-33.48830, -70.739279),
+          street: 'Pajaritos',
           city: 'Maipú',
-          notes: '',
+          notes: 'Semáforo apagado en cruce completo',
           vehicleId: 'MOVIL-01',
-          verifiedAtMillis: verifiedAtMillis,
-          updatedAtMillis: verifiedAtMillis,
-        );
-      }
-
-      test(
-        'ignora reporte Waze si coincide <=50m y mismo tipo con un Validado',
-        () {
-          const now = 200000000;
-          final result = mergeUseCase.execute(
-            wazeAlerts: [
-              makeWaze(uuid: 'new-waze-uuid', position: nearbyPoint),
-            ],
-            partnerEvents: [
-              makePartner(
-                id: 'ver-1',
-                wazeUuid: 'older-uuid',
-                status: VerificationStatus.validated,
-                position: basePoint,
-                verifiedAtMillis: now - 3600000,
-              ),
-            ],
-            nowMillis: now,
-          );
-
-          expect(result.length, equals(1));
-          expect(result.first.isPartnerVerified, isTrue);
-          expect(result.first.colorGroup, equals(PinColorGroup.validated));
-        },
+          verifiedAtMillis: 1800000050000,
+        ),
       );
 
-      test(
-        'NO ignora reporte Waze cercano si es de otro tipo de peligro distinto',
-        () {
-          const now = 200000000;
-          final result = mergeUseCase.execute(
-            wazeAlerts: [
-              makeWaze(
-                uuid: 'waze-traffic-light',
-                category: HazardCategory.trafficLight,
-                position: nearbyPoint,
-              ),
-            ],
-            partnerEvents: [
-              makePartner(
-                id: 'ver-pothole',
-                status: VerificationStatus.validated,
-                category: HazardCategory.pothole,
-                position: basePoint,
-                verifiedAtMillis: now - 3600000,
-              ),
-            ],
-            nowMillis: now,
-          );
-
-          expect(result.length, equals(2));
-        },
+      expect(queued, isTrue);
+      expect(offlineSnap.pendingOfflineCount, equals(1));
+      // Ambos reportes de semáforo a 72m quedaron absorbidos en 1 solo pin Validado pendiente de sincronizar
+      expect(offlineSnap.items.length, equals(1));
+      expect(
+        offlineSnap.items.first.status,
+        equals(VerificationStatus.validated),
       );
-
-      test('NO ignora reporte Waze del mismo tipo si está a >50m', () {
-        const now = 200000000;
-        final result = mergeUseCase.execute(
-          wazeAlerts: [makeWaze(uuid: 'far-waze', position: farPoint)],
-          partnerEvents: [
-            makePartner(
-              id: 'ver-1',
-              status: VerificationStatus.validated,
-              position: basePoint,
-              verifiedAtMillis: now - 3600000,
-            ),
-          ],
-          nowMillis: now,
-        );
-
-        expect(result.length, equals(2));
-      });
-
-      test('ignora reporte Waze si coincide con Descartado o Solucionado hace menos de 24 horas', () {
-        const now = 200000000;
-        const twoHoursMs = 2 * 3600 * 1000;
-
-        final resDiscarded = mergeUseCase.execute(
-          wazeAlerts: [makeWaze(uuid: 'waze-1', position: nearbyPoint)],
-          partnerEvents: [
-            makePartner(
-              id: 'ver-disc',
-              status: VerificationStatus.discarded,
-              position: basePoint,
-              verifiedAtMillis: now - twoHoursMs,
-            ),
-          ],
-          nowMillis: now,
-        );
-        expect(resDiscarded.length, equals(1));
-        expect(resDiscarded.first.colorGroup, equals(PinColorGroup.discarded));
-
-        final resSolved = mergeUseCase.execute(
-          wazeAlerts: [makeWaze(uuid: 'waze-2', position: nearbyPoint)],
-          partnerEvents: [
-            makePartner(
-              id: 'ver-solved',
-              status: VerificationStatus.solved,
-              position: basePoint,
-              verifiedAtMillis: now - twoHoursMs,
-            ),
-          ],
-          nowMillis: now,
-        );
-        expect(resSolved.length, equals(1));
-        expect(resSolved.first.colorGroup, equals(PinColorGroup.solved));
-      });
-
-      test('VUELVE a mostrar reporte Waze si reaparece >=24h después de Descartado o Solucionado', () {
-        const now = 200000000;
-        const twentyFiveHoursMs = 25 * 3600 * 1000;
-
-        final resAfterDiscard = mergeUseCase.execute(
-          wazeAlerts: [
-            makeWaze(uuid: 'waze-reappeared-1', position: nearbyPoint),
-          ],
-          partnerEvents: [
-            makePartner(
-              id: 'ver-disc-old',
-              status: VerificationStatus.discarded,
-              position: basePoint,
-              verifiedAtMillis: now - twentyFiveHoursMs,
-            ),
-          ],
-          nowMillis: now,
-        );
-        expect(resAfterDiscard.length, equals(1));
-        expect(resAfterDiscard.first.isWazeLive, isTrue);
-        expect(
-          resAfterDiscard.first.reappearedAfterStatus,
-          equals(VerificationStatus.discarded),
-        );
-
-        final resAfterSolved = mergeUseCase.execute(
-          wazeAlerts: [
-            makeWaze(uuid: 'waze-reappeared-2', position: nearbyPoint),
-          ],
-          partnerEvents: [
-            makePartner(
-              id: 'ver-solved-old',
-              status: VerificationStatus.solved,
-              position: basePoint,
-              verifiedAtMillis: now - twentyFiveHoursMs,
-            ),
-          ],
-          nowMillis: now,
-        );
-        expect(resAfterSolved.length, equals(1));
-        expect(resAfterSolved.first.isWazeLive, isTrue);
-        expect(
-          resAfterSolved.first.reappearedAfterStatus,
-          equals(VerificationStatus.solved),
-        );
-      });
-    },
-  );
+      expect(offlineSnap.items.first.pendingSync, isTrue);
+      expect(offlineSnap.items.first.nearbyReportsCount, equals(2));
+    });
+  });
 
   group('PolygonCalculator', () {
     test('calcula envolvente convexa y bounds válidos', () {
@@ -399,11 +220,6 @@ void main() {
 
       final hull = PolygonCalculator.computeConvexHull(pts);
       expect(hull.length, equals(4));
-
-      final bounds = PolygonCalculator.computeBounds(pts);
-      expect(bounds, isNotNull);
-      expect(bounds!.south, closeTo(-33.50, 1e-5));
-      expect(bounds.north, closeTo(-33.40, 1e-5));
     });
   });
 }

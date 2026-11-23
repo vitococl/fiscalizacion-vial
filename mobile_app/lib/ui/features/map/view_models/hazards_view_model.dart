@@ -6,19 +6,26 @@ import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../data/repositories/hazards_repository.dart';
+import '../../../../data/services/location_service.dart';
 import '../../../../data/services/settings_service.dart';
 import '../../../../domain/models/hazard_category.dart';
 import '../../../../domain/models/hazard_models.dart';
 import '../../../../domain/models/pin_color_group.dart';
 
 class HazardsViewModel extends ChangeNotifier {
-  HazardsViewModel({required this.repository, required this.settingsService});
+  HazardsViewModel({
+    required this.repository,
+    required this.settingsService,
+    required this.locationService,
+  });
 
   final HazardsRepository repository;
   final SettingsService settingsService;
+  final LocationService locationService;
 
   static const _pollInterval = Duration(seconds: 60);
   Timer? _pollTimer;
+  StreamSubscription<VehicleLocationSnapshot>? _locationSub;
 
   AppFeedSettings? _settings;
   AppFeedSettings? get settings => _settings;
@@ -32,17 +39,19 @@ class HazardsViewModel extends ChangeNotifier {
   LatLngBounds? _operationalBounds;
   LatLngBounds? get operationalBounds => _operationalBounds;
 
+  String _serverRegion = 'row';
+
   bool _isLoading = true;
   bool get isLoading => _isLoading;
 
   bool _isRefreshing = false;
   bool get isRefreshing => _isRefreshing;
 
-  bool _isWazeStale = false;
-  bool get isWazeStale => _isWazeStale;
+  bool _isStaleOrOffline = false;
+  bool get isStaleOrOffline => _isStaleOrOffline;
 
-  bool _isPartnerBackendOnline = false;
-  bool get isPartnerBackendOnline => _isPartnerBackendOnline;
+  bool _isBackendOnline = false;
+  bool get isBackendOnline => _isBackendOnline;
 
   int _pendingOfflineCount = 0;
   int get pendingOfflineCount => _pendingOfflineCount;
@@ -53,11 +62,24 @@ class HazardsViewModel extends ChangeNotifier {
   String? _errorMessage;
   String? get errorMessage => _errorMessage;
 
+  LatLng? _vehiclePosition;
+  LatLng? get vehiclePosition => _vehiclePosition;
+
+  double? _vehicleHeading;
+  double? get vehicleHeading => _vehicleHeading;
+
   final Set<HazardCategory> _selectedCategories = {...HazardCategory.values};
   Set<HazardCategory> get selectedCategories =>
       Set.unmodifiable(_selectedCategories);
 
-  final Set<PinColorGroup> _selectedColors = {...PinColorGroup.values};
+  /// Por defecto (A4): mostrar trabajo activo (reportes Waze + Validado),
+  /// dejando Descartado y Solucionado desactivados inicialmente.
+  final Set<PinColorGroup> _selectedColors = {
+    PinColorGroup.wazeHigh,
+    PinColorGroup.wazeMedium,
+    PinColorGroup.wazeLow,
+    PinColorGroup.validated,
+  };
   Set<PinColorGroup> get selectedColors => Set.unmodifiable(_selectedColors);
 
   MapHazardItem? _selectedItem;
@@ -71,7 +93,7 @@ class HazardsViewModel extends ChangeNotifier {
     if (s == null) {
       return 'https://worldtiles{s}.waze.com/tiles/{z}/{x}/{y}.png';
     }
-    return s.tileRegion.resolveTileUrlTemplate(s.wazeFeedUrl);
+    return s.tileRegion.resolveTileUrlTemplate(serverRegion: _serverRegion);
   }
 
   List<MapHazardItem> get filteredItems {
@@ -84,8 +106,6 @@ class HazardsViewModel extends ChangeNotifier {
         .toList();
   }
 
-  /// Orden de dibujo en el mapa: descartados y solucionados abajo, luego validados,
-  /// luego reportes Waze por certeza ascendente y el elemento seleccionado arriba.
   List<MapHazardItem> get mapOrderedFilteredItems {
     final list = filteredItems.toList();
     list.sort((a, b) {
@@ -105,6 +125,12 @@ class HazardsViewModel extends ChangeNotifier {
       PinColorGroup.wazeMedium => 5,
       PinColorGroup.wazeHigh => 6,
     };
+  }
+
+  double? distanceFromVehicleMeters(LatLng target) {
+    final vp = _vehiclePosition;
+    if (vp == null) return null;
+    return HazardsRepository.haversineMeters(vp, target);
   }
 
   int countForColor(PinColorGroup colorGroup) {
@@ -135,11 +161,43 @@ class HazardsViewModel extends ChangeNotifier {
 
     _settings = await settingsService.loadSettings();
     await refreshFeeds(isBackgroundPoll: false);
+    _initVehicleTracking();
 
     _pollTimer?.cancel();
     _pollTimer = Timer.periodic(_pollInterval, (_) {
       refreshFeeds(isBackgroundPoll: true);
     });
+  }
+
+  Future<void> _initVehicleTracking() async {
+    final initial = await locationService.getCurrentLocation(
+      requestPermissionIfNeeded: true,
+    );
+    if (initial != null) {
+      _vehiclePosition = initial.position;
+      _vehicleHeading = initial.heading;
+      notifyListeners();
+    }
+
+    await _locationSub?.cancel();
+    _locationSub = locationService.watchLocation().listen((snap) {
+      _vehiclePosition = snap.position;
+      _vehicleHeading = snap.heading;
+      notifyListeners();
+    }, onError: (_) {});
+  }
+
+  Future<LatLng?> refreshVehicleLocation() async {
+    final snap = await locationService.getCurrentLocation(
+      requestPermissionIfNeeded: true,
+    );
+    if (snap != null) {
+      _vehiclePosition = snap.position;
+      _vehicleHeading = snap.heading;
+      notifyListeners();
+      return snap.position;
+    }
+    return _vehiclePosition;
   }
 
   void markInitialCameraFitDone() {
@@ -169,8 +227,9 @@ class HazardsViewModel extends ChangeNotifier {
     _allItems = snapshot.items;
     _polygonPoints = snapshot.polygonPoints;
     _operationalBounds = snapshot.operationalBounds;
-    _isWazeStale = snapshot.isWazeStale;
-    _isPartnerBackendOnline = snapshot.isPartnerBackendOnline;
+    _serverRegion = snapshot.serverRegion;
+    _isStaleOrOffline = snapshot.isStaleOrOffline;
+    _isBackendOnline = snapshot.isBackendOnline;
     _pendingOfflineCount = snapshot.pendingOfflineCount;
     _lastSuccessfulUpdate = snapshot.lastSuccessfulUpdate;
     _errorMessage = snapshot.errorMessage;
@@ -235,16 +294,21 @@ class HazardsViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<PartnerVerifiedEvent?> submitVerification({
-    required MapHazardItem target,
+  /// Registra el cambio de estado de un evento existente o un nuevo hallazgo propio del móvil (3.3).
+  Future<bool> submitEvent({
+    MapHazardItem? existingTarget,
+    required LatLng position,
+    required HazardCategory category,
     required VerificationStatus status,
     required SeverityLevel severity,
+    required String street,
+    required String city,
     required String notes,
     required String vehicleId,
     String? photoBase64,
   }) async {
     final currentSettings = _settings;
-    if (currentSettings == null) return null;
+    if (currentSettings == null) return false;
 
     final trimmedVehicle = vehicleId.trim();
     if (trimmedVehicle.isNotEmpty &&
@@ -257,48 +321,46 @@ class HazardsViewModel extends ChangeNotifier {
     }
 
     final now = DateTime.now().millisecondsSinceEpoch;
-    final draft = PartnerVerifiedEvent(
-      id:
-          target.partnerEvent?.id ??
-          'local_${target.wazeAlert?.uuid ?? now.toString()}',
-      wazeUuid: target.wazeAlert?.uuid ?? target.partnerEvent?.wazeUuid,
-      category: target.category,
-      subtype:
-          target.wazeAlert?.rawSubtype ?? target.partnerEvent?.subtype ?? '',
+    final magvar =
+        existingTarget?.magvar ??
+        (_vehicleHeading != null ? _vehicleHeading!.round() % 360 : null);
+
+    final draft = EventMutationDraft(
+      localMutationId: 'local_$now',
+      existingPartnerId: existingTarget?.isPartnerVerified == true
+          ? existingTarget!.id
+          : null,
+      wazeUuid: existingTarget?.wazeUuid,
+      sourceOrigin: existingTarget != null
+          ? existingTarget.sourceOrigin
+          : 'inspector',
+      category: category,
+      subtype: existingTarget?.subtype ?? '',
       status: status,
       severity: status == VerificationStatus.validated
           ? severity
           : SeverityLevel.none,
-      position: target.position,
-      street: target.street,
-      city: target.city,
+      position: position,
+      magvar: magvar,
+      street: street.trim(),
+      city: city.trim(),
       notes: notes.trim(),
       vehicleId: trimmedVehicle,
-      photoBase64: photoBase64 ?? target.partnerEvent?.photoBase64,
-      reportedAtMillis:
-          target.wazeAlert?.pubMillis ?? target.partnerEvent?.reportedAtMillis,
+      photoBase64: photoBase64 ?? existingTarget?.photoBase64,
       verifiedAtMillis: now,
-      updatedAtMillis: now,
     );
 
     _isRefreshing = true;
     notifyListeners();
 
     try {
-      final snapshot = await repository.recordVerification(
-        settings: _settings!,
-        draft: draft,
-      );
+      final (snapshot, resultingId, queuedOffline) = await repository
+          .submitMutation(settings: _settings!, draft: draft);
       _applySnapshot(snapshot);
 
-      // Seleccionar automáticamente el pin actualizado si su estado está activo en filtros
       MapHazardItem? nextSelection;
       for (final item in _allItems) {
-        if (item.isPartnerVerified &&
-            (item.partnerEvent?.wazeUuid == draft.wazeUuid ||
-                item.partnerEvent?.id == draft.id ||
-                (item.position.latitude - draft.position.latitude).abs() <
-                    0.0002)) {
+        if (item.id == resultingId || item.id == 'partner_$resultingId') {
           if (_selectedCategories.contains(item.category) &&
               _selectedColors.contains(item.colorGroup)) {
             nextSelection = item;
@@ -307,8 +369,7 @@ class HazardsViewModel extends ChangeNotifier {
         }
       }
       _selectedItem = nextSelection;
-
-      return draft;
+      return queuedOffline;
     } finally {
       _isRefreshing = false;
       notifyListeners();
@@ -316,18 +377,16 @@ class HazardsViewModel extends ChangeNotifier {
   }
 
   Future<void> saveNewSettings(AppFeedSettings updated) async {
-    final urlsChanged =
-        _settings?.wazeFeedUrl != updated.wazeFeedUrl ||
-        _settings?.partnerFeedUrl != updated.partnerFeedUrl;
+    final urlChanged =
+        _settings?.partnerApiBaseUrl != updated.partnerApiBaseUrl;
     _settings = updated;
     await settingsService.saveSettings(updated);
-    if (urlsChanged) {
+    if (urlChanged) {
       _needsInitialCameraFit = true;
     }
     await refreshFeeds(isBackgroundPoll: false);
   }
 
-  /// Abre la app de Waze directamente con navegación hacia las coordenadas del evento.
   Future<bool> navigateWithWaze(LatLng destination) async {
     final lat = destination.latitude.toStringAsFixed(6);
     final lng = destination.longitude.toStringAsFixed(6);
@@ -355,6 +414,7 @@ class HazardsViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _locationSub?.cancel();
     super.dispose();
   }
 }

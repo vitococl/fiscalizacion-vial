@@ -49,7 +49,7 @@ enum SeverityLevel {
 }
 
 enum WazeTileRegion {
-  auto('auto', 'Automático (según feed)'),
+  auto('auto', 'Automático (según backend)'),
   row('row', 'Resto del Mundo / Latinoamérica (ROW)'),
   il('il', 'Israel (IL)'),
   us('us', 'Norteamérica (US / NA)');
@@ -65,9 +65,9 @@ enum WazeTileRegion {
     return WazeTileRegion.auto;
   }
 
-  String resolveTileUrlTemplate(String wazeFeedUrl) {
+  String resolveTileUrlTemplate({String serverRegion = 'row'}) {
     final effective = this == WazeTileRegion.auto
-        ? _detectFromUrl(wazeFeedUrl)
+        ? WazeTileRegion.fromId(serverRegion)
         : this;
     return switch (effective) {
       WazeTileRegion.il =>
@@ -78,243 +78,19 @@ enum WazeTileRegion {
         'https://worldtiles{s}.waze.com/tiles/{z}/{x}/{y}.png',
     };
   }
-
-  static WazeTileRegion _detectFromUrl(String url) {
-    final lower = url.toLowerCase();
-    if (lower.contains('il-partnerhub')) return WazeTileRegion.il;
-    if (lower.contains('na-partnerhub')) return WazeTileRegion.us;
-    return WazeTileRegion.row;
-  }
-}
-
-/// Alerta relevante normalizada proveniente del feed en vivo de Waze Partner Hub.
-class WazeHazardAlert {
-  const WazeHazardAlert({
-    required this.uuid,
-    required this.category,
-    required this.rawType,
-    required this.rawSubtype,
-    required this.position,
-    required this.pubMillis,
-    required this.reliability,
-    required this.confidence,
-    required this.reportRating,
-    required this.thumbsUp,
-    required this.street,
-    required this.city,
-    required this.country,
-    required this.reportDescription,
-  });
-
-  final String uuid;
-  final HazardCategory category;
-  final String rawType;
-  final String rawSubtype;
-  final LatLng
-  position; // [y = lat, x = lng] convertido una sola vez al parsear
-  final int pubMillis;
-  final int reliability; // 0..10
-  final int confidence; // 0..10
-  final int reportRating; // 0..5
-  final int thumbsUp;
-  final String street;
-  final String city;
-  final String country;
-  final String reportDescription;
-
-  static WazeHazardAlert? tryFromJson(Map<String, dynamic> json) {
-    final rawType = (json['type'] ?? '').toString();
-    final rawSubtype = (json['subtype'] ?? '').toString();
-    final category = HazardCategory.classifyWazeAlert(
-      type: rawType,
-      subtype: rawSubtype,
-    );
-    if (category == null) return null;
-
-    final uuid = (json['uuid'] ?? '').toString().trim();
-    if (uuid.isEmpty) return null;
-
-    final loc = json['location'];
-    if (loc is! Map) return null;
-    final lng = (loc['x'] as num?)?.toDouble();
-    final lat = (loc['y'] as num?)?.toDouble();
-    if (lat == null || lng == null || !lat.isFinite || !lng.isFinite) {
-      return null;
-    }
-
-    return WazeHazardAlert(
-      uuid: uuid,
-      category: category,
-      rawType: rawType,
-      rawSubtype: rawSubtype,
-      position: LatLng(lat, lng),
-      pubMillis: (json['pubMillis'] as num?)?.toInt() ?? 0,
-      reliability: ((json['reliability'] as num?)?.toInt() ?? 5).clamp(0, 10),
-      confidence: ((json['confidence'] as num?)?.toInt() ?? 0).clamp(0, 10),
-      reportRating: ((json['reportRating'] as num?)?.toInt() ?? 0).clamp(0, 5),
-      thumbsUp: (json['nThumbsUp'] as num?)?.toInt() ?? 0,
-      street: (json['street'] ?? '').toString().trim(),
-      city: (json['city'] ?? '').toString().trim(),
-      country: (json['country'] ?? '').toString().trim(),
-      reportDescription: (json['reportDescription'] ?? '').toString().trim(),
-    );
-  }
-}
-
-/// Evento verificado por un móvil fiscalizador proveniente del feed propio del Partner.
-class PartnerVerifiedEvent {
-  const PartnerVerifiedEvent({
-    required this.id,
-    required this.category,
-    required this.subtype,
-    required this.status,
-    required this.severity,
-    required this.position,
-    required this.street,
-    required this.city,
-    required this.notes,
-    required this.vehicleId,
-    required this.verifiedAtMillis,
-    required this.updatedAtMillis,
-    this.wazeUuid,
-    this.photoBase64,
-    this.reportedAtMillis,
-    this.pendingSync = false,
-  });
-
-  final String id;
-  final String? wazeUuid;
-  final HazardCategory category;
-  final String subtype;
-  final VerificationStatus status;
-  final SeverityLevel severity;
-  final LatLng position;
-  final String street;
-  final String city;
-  final String notes;
-  final String vehicleId;
-  final String? photoBase64;
-  final int? reportedAtMillis;
-  final int verifiedAtMillis;
-  final int updatedAtMillis;
-  final bool pendingSync;
-
-  PartnerVerifiedEvent copyWith({
-    String? id,
-    String? wazeUuid,
-    HazardCategory? category,
-    String? subtype,
-    VerificationStatus? status,
-    SeverityLevel? severity,
-    LatLng? position,
-    String? street,
-    String? city,
-    String? notes,
-    String? vehicleId,
-    String? photoBase64,
-    int? reportedAtMillis,
-    int? verifiedAtMillis,
-    int? updatedAtMillis,
-    bool? pendingSync,
-  }) {
-    return PartnerVerifiedEvent(
-      id: id ?? this.id,
-      wazeUuid: wazeUuid ?? this.wazeUuid,
-      category: category ?? this.category,
-      subtype: subtype ?? this.subtype,
-      status: status ?? this.status,
-      severity: severity ?? this.severity,
-      position: position ?? this.position,
-      street: street ?? this.street,
-      city: city ?? this.city,
-      notes: notes ?? this.notes,
-      vehicleId: vehicleId ?? this.vehicleId,
-      photoBase64: photoBase64 ?? this.photoBase64,
-      reportedAtMillis: reportedAtMillis ?? this.reportedAtMillis,
-      verifiedAtMillis: verifiedAtMillis ?? this.verifiedAtMillis,
-      updatedAtMillis: updatedAtMillis ?? this.updatedAtMillis,
-      pendingSync: pendingSync ?? this.pendingSync,
-    );
-  }
-
-  factory PartnerVerifiedEvent.fromJson(Map<String, dynamic> json) {
-    final loc = json['location'];
-    final lat =
-        (json['lat'] as num?)?.toDouble() ??
-        (loc is Map ? (loc['y'] as num?)?.toDouble() : null);
-    final lng =
-        (json['lng'] as num?)?.toDouble() ??
-        (loc is Map ? (loc['x'] as num?)?.toDouble() : null);
-
-    if (lat == null || lng == null || !lat.isFinite || !lng.isFinite) {
-      throw const FormatException(
-        'PartnerVerifiedEvent sin coordenadas válidas',
-      );
-    }
-
-    final rawWazeUuid = json['wazeUuid']?.toString().trim();
-    final rawPhoto = json['photoBase64']?.toString();
-
-    return PartnerVerifiedEvent(
-      id: (json['id'] ?? '').toString(),
-      wazeUuid: (rawWazeUuid != null && rawWazeUuid.isNotEmpty)
-          ? rawWazeUuid
-          : null,
-      category: HazardCategory.fromId((json['category'] ?? '').toString()),
-      subtype: (json['subtype'] ?? '').toString(),
-      status: VerificationStatus.fromId(
-        (json['status'] ?? 'validated').toString(),
-      ),
-      severity: SeverityLevel.fromId((json['severity'] ?? 'medium').toString()),
-      position: LatLng(lat, lng),
-      street: (json['street'] ?? '').toString().trim(),
-      city: (json['city'] ?? '').toString().trim(),
-      notes: (json['notes'] ?? '').toString().trim(),
-      vehicleId: (json['vehicleId'] ?? '').toString().trim(),
-      photoBase64: (rawPhoto != null && rawPhoto.isNotEmpty) ? rawPhoto : null,
-      reportedAtMillis: (json['reportedAtMillis'] as num?)?.toInt(),
-      verifiedAtMillis:
-          (json['verifiedAtMillis'] as num?)?.toInt() ??
-          DateTime.now().millisecondsSinceEpoch,
-      updatedAtMillis:
-          (json['updatedAtMillis'] as num?)?.toInt() ??
-          DateTime.now().millisecondsSinceEpoch,
-      pendingSync: json['pendingSync'] == true,
-    );
-  }
-
-  Map<String, dynamic> toJson() {
-    return {
-      'id': id,
-      'wazeUuid': wazeUuid,
-      'category': category.id,
-      'subtype': subtype,
-      'status': status.id,
-      'severity': severity.id,
-      'location': {'x': position.longitude, 'y': position.latitude},
-      'lat': position.latitude,
-      'lng': position.longitude,
-      'street': street,
-      'city': city,
-      'notes': notes,
-      'vehicleId': vehicleId,
-      'photoBase64': photoBase64,
-      'reportedAtMillis': reportedAtMillis,
-      'verifiedAtMillis': verifiedAtMillis,
-      'updatedAtMillis': updatedAtMillis,
-      'pendingSync': pendingSync,
-    };
-  }
 }
 
 enum HazardSource { wazeLive, partnerVerified }
 
-/// Entidad unificada para renderizar pines en el mapa y listar eventos filtrados.
+/// Entidad consolidada recibida desde `/api/consolidated-feed` o actualizada
+/// de forma optimista en la cola offline cuando no hay señal.
 class MapHazardItem {
   const MapHazardItem({
     required this.id,
     required this.source,
+    required this.sourceOrigin,
     required this.category,
+    required this.subtype,
     required this.colorGroup,
     required this.pinColor,
     required this.iconColor,
@@ -322,26 +98,52 @@ class MapHazardItem {
     required this.street,
     required this.city,
     required this.timestampMillis,
-    this.wazeAlert,
-    this.partnerEvent,
+    this.wazeUuid,
+    this.status,
+    this.severity = SeverityLevel.none,
+    this.reliability,
+    this.confidence,
+    this.reportRating,
+    this.thumbsUp,
+    this.reportDescription = '',
+    this.magvar,
+    this.nearbyReportsCount = 1,
+    this.notes = '',
+    this.vehicleId = '',
+    this.photoBase64,
     this.reappearedAfterStatus,
     this.previousStatusMillis,
+    this.pendingSync = false,
   });
 
   final String id;
   final HazardSource source;
+  final String sourceOrigin; // 'waze' | 'inspector' | 'desk'
+  final String? wazeUuid;
   final HazardCategory category;
+  final String subtype;
   final PinColorGroup colorGroup;
   final Color pinColor;
   final Color iconColor;
   final LatLng position;
+  final VerificationStatus? status;
+  final SeverityLevel severity;
+  final int? reliability;
+  final int? confidence;
+  final int? reportRating;
+  final int? thumbsUp;
+  final String reportDescription;
+  final int? magvar;
+  final int nearbyReportsCount;
   final String street;
   final String city;
-  final int timestampMillis;
-  final WazeHazardAlert? wazeAlert;
-  final PartnerVerifiedEvent? partnerEvent;
+  final String notes;
+  final String vehicleId;
+  final String? photoBase64;
   final VerificationStatus? reappearedAfterStatus;
   final int? previousStatusMillis;
+  final int timestampMillis;
+  final bool pendingSync;
 
   bool get isWazeLive => source == HazardSource.wazeLive;
   bool get isPartnerVerified => source == HazardSource.partnerVerified;
@@ -357,84 +159,262 @@ class MapHazardItem {
     return category.fullLabel;
   }
 
-  factory MapHazardItem.fromWaze(
-    WazeHazardAlert alert, {
-    VerificationStatus? reappearedAfterStatus,
-    int? previousStatusMillis,
-  }) {
-    final group = PinColorGroup.fromWazeReliability(alert.reliability);
-    final pinColor = PinColorGroup.wazeReliabilityGradientColor(
-      alert.reliability,
-    );
+  /// Devuelve rumbo cardinal legible a partir de `magvar` (`0..359°`).
+  String? get cardinalHeadingLabel {
+    final deg = magvar;
+    if (deg == null) return null;
+    const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'];
+    final idx = (((deg % 360) + 360) % 360 / 45.0).round() % 8;
+    return '${dirs[idx]} ($deg°)';
+  }
+
+  factory MapHazardItem.fromConsolidatedJson(Map<String, dynamic> json) {
+    final loc = json['location'];
+    final lat =
+        (json['lat'] as num?)?.toDouble() ??
+        (loc is Map ? (loc['y'] as num?)?.toDouble() : null);
+    final lng =
+        (json['lng'] as num?)?.toDouble() ??
+        (loc is Map ? (loc['x'] as num?)?.toDouble() : null);
+
+    if (lat == null || lng == null || !lat.isFinite || !lng.isFinite) {
+      throw const FormatException('Evento consolidado sin coordenadas válidas');
+    }
+
+    final rawSource = (json['source'] ?? 'waze').toString().toLowerCase();
+    final isPartner = rawSource == 'partner' || json['status'] != null;
+    final cat = HazardCategory.fromId((json['category'] ?? '').toString());
+    final rawWazeUuid = json['wazeUuid']?.toString().trim();
+    final rawPhoto = json['photoBase64']?.toString();
+    final rawReappeared = json['reappearedAfterStatus']?.toString();
+
+    if (isPartner) {
+      final st = VerificationStatus.fromId(
+        (json['status'] ?? json['stateGroup'] ?? 'validated').toString(),
+      );
+      final group = switch (st) {
+        VerificationStatus.validated => PinColorGroup.validated,
+        VerificationStatus.discarded => PinColorGroup.discarded,
+        VerificationStatus.solved => PinColorGroup.solved,
+      };
+      final rawId = (json['id'] ?? '').toString();
+      return MapHazardItem(
+        id: rawId.startsWith('partner_') ? rawId : 'partner_$rawId',
+        source: HazardSource.partnerVerified,
+        sourceOrigin: (json['sourceOrigin'] ?? 'partner').toString(),
+        wazeUuid: (rawWazeUuid != null && rawWazeUuid.isNotEmpty)
+            ? rawWazeUuid
+            : null,
+        category: cat,
+        subtype: (json['subtype'] ?? '').toString(),
+        colorGroup: group,
+        pinColor: group.representativeColor,
+        iconColor: group.foregroundColor,
+        position: LatLng(lat, lng),
+        status: st,
+        severity: SeverityLevel.fromId((json['severity'] ?? 'none').toString()),
+        magvar: (json['magvar'] as num?)?.toInt(),
+        nearbyReportsCount: ((json['nearbyReportsCount'] as num?)?.toInt() ?? 1)
+            .clamp(1, 999),
+        street: (json['street'] ?? '').toString().trim(),
+        city: (json['city'] ?? '').toString().trim(),
+        notes: (json['notes'] ?? '').toString().trim(),
+        vehicleId: (json['vehicleId'] ?? '').toString().trim(),
+        photoBase64: (rawPhoto != null && rawPhoto.isNotEmpty)
+            ? rawPhoto
+            : null,
+        timestampMillis:
+            (json['timestampMillis'] as num?)?.toInt() ??
+            (json['verifiedAtMillis'] as num?)?.toInt() ??
+            DateTime.now().millisecondsSinceEpoch,
+        pendingSync: json['pendingSync'] == true,
+      );
+    }
+
+    final rel = ((json['reliability'] as num?)?.toInt() ?? 5).clamp(0, 10);
+    final group = PinColorGroup.fromWazeReliability(rel);
+    final pinColor = PinColorGroup.wazeReliabilityGradientColor(rel);
+
     return MapHazardItem(
-      id: 'waze_${alert.uuid}',
+      id: (json['id'] ?? 'waze_${rawWazeUuid ?? ""}').toString(),
       source: HazardSource.wazeLive,
-      category: alert.category,
+      sourceOrigin: 'waze',
+      wazeUuid: rawWazeUuid,
+      category: cat,
+      subtype: (json['subtype'] ?? '').toString(),
       colorGroup: group,
       pinColor: pinColor,
       iconColor: group.foregroundColor,
-      position: alert.position,
-      street: alert.street,
-      city: alert.city,
-      timestampMillis: alert.pubMillis,
-      wazeAlert: alert,
-      reappearedAfterStatus: reappearedAfterStatus,
-      previousStatusMillis: previousStatusMillis,
+      position: LatLng(lat, lng),
+      reliability: rel,
+      confidence: (json['confidence'] as num?)?.toInt() ?? 0,
+      reportRating: (json['reportRating'] as num?)?.toInt() ?? 0,
+      thumbsUp: (json['thumbsUp'] as num?)?.toInt() ?? 0,
+      reportDescription: (json['reportDescription'] ?? '').toString().trim(),
+      magvar: (json['magvar'] as num?)?.toInt(),
+      nearbyReportsCount: ((json['nearbyReportsCount'] as num?)?.toInt() ?? 1)
+          .clamp(1, 999),
+      street: (json['street'] ?? '').toString().trim(),
+      city: (json['city'] ?? '').toString().trim(),
+      reappearedAfterStatus: (rawReappeared != null && rawReappeared.isNotEmpty)
+          ? VerificationStatus.fromId(rawReappeared)
+          : null,
+      previousStatusMillis: (json['previousStatusMillis'] as num?)?.toInt(),
+      timestampMillis:
+          (json['timestampMillis'] as num?)?.toInt() ??
+          (json['reportedAtMillis'] as num?)?.toInt() ??
+          0,
     );
   }
 
-  factory MapHazardItem.fromPartner(PartnerVerifiedEvent event) {
-    final group = switch (event.status) {
-      VerificationStatus.validated => PinColorGroup.validated,
-      VerificationStatus.discarded => PinColorGroup.discarded,
-      VerificationStatus.solved => PinColorGroup.solved,
+  Map<String, dynamic> toConsolidatedJson() {
+    return {
+      'id': id,
+      'source': isPartnerVerified ? 'partner' : 'waze',
+      'sourceOrigin': sourceOrigin,
+      'stateGroup': colorGroup.id,
+      'wazeUuid': wazeUuid,
+      'category': category.id,
+      'subtype': subtype,
+      'status': status?.id,
+      'severity': severity.id,
+      'reliability': reliability,
+      'confidence': confidence,
+      'reportRating': reportRating,
+      'thumbsUp': thumbsUp,
+      'reportDescription': reportDescription,
+      'lat': position.latitude,
+      'lng': position.longitude,
+      'magvar': magvar,
+      'nearbyReportsCount': nearbyReportsCount,
+      'street': street,
+      'city': city,
+      'notes': notes,
+      'vehicleId': vehicleId,
+      'photoBase64': photoBase64,
+      'reappearedAfterStatus': reappearedAfterStatus?.id,
+      'previousStatusMillis': previousStatusMillis,
+      'timestampMillis': timestampMillis,
+      'pendingSync': pendingSync,
     };
-    return MapHazardItem(
-      id: 'partner_${event.id}',
-      source: HazardSource.partnerVerified,
-      category: event.category,
-      colorGroup: group,
-      pinColor: group.representativeColor,
-      iconColor: group.foregroundColor,
-      position: event.position,
-      street: event.street,
-      city: event.city,
-      timestampMillis: event.verifiedAtMillis,
-      partnerEvent: event,
-    );
   }
 }
 
-/// Configuración persistida en la app móvil (ambos feeds configurables).
+/// Mutación enviada a `POST /api/events` o encolada localmente cuando no hay señal.
+class EventMutationDraft {
+  const EventMutationDraft({
+    required this.localMutationId,
+    required this.sourceOrigin,
+    required this.category,
+    required this.subtype,
+    required this.status,
+    required this.severity,
+    required this.position,
+    required this.street,
+    required this.city,
+    required this.notes,
+    required this.vehicleId,
+    required this.verifiedAtMillis,
+    this.existingPartnerId,
+    this.wazeUuid,
+    this.magvar,
+    this.photoBase64,
+  });
+
+  final String localMutationId;
+  final String? existingPartnerId;
+  final String? wazeUuid;
+  final String sourceOrigin; // 'waze' | 'inspector'
+  final HazardCategory category;
+  final String subtype;
+  final VerificationStatus status;
+  final SeverityLevel severity;
+  final LatLng position;
+  final int? magvar;
+  final String street;
+  final String city;
+  final String notes;
+  final String vehicleId;
+  final String? photoBase64;
+  final int verifiedAtMillis;
+
+  factory EventMutationDraft.fromJson(Map<String, dynamic> json) {
+    return EventMutationDraft(
+      localMutationId: (json['localMutationId'] ?? '').toString(),
+      existingPartnerId: json['id']?.toString(),
+      wazeUuid: json['wazeUuid']?.toString(),
+      sourceOrigin: (json['sourceOrigin'] ?? 'inspector').toString(),
+      category: HazardCategory.fromId((json['category'] ?? '').toString()),
+      subtype: (json['subtype'] ?? '').toString(),
+      status: VerificationStatus.fromId(
+        (json['status'] ?? 'validated').toString(),
+      ),
+      severity: SeverityLevel.fromId((json['severity'] ?? 'none').toString()),
+      position: LatLng(
+        (json['lat'] as num).toDouble(),
+        (json['lng'] as num).toDouble(),
+      ),
+      magvar: (json['magvar'] as num?)?.toInt(),
+      street: (json['street'] ?? '').toString(),
+      city: (json['city'] ?? '').toString(),
+      notes: (json['notes'] ?? '').toString(),
+      vehicleId: (json['vehicleId'] ?? '').toString(),
+      photoBase64: json['photoBase64']?.toString(),
+      verifiedAtMillis:
+          (json['verifiedAtMillis'] as num?)?.toInt() ??
+          DateTime.now().millisecondsSinceEpoch,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'localMutationId': localMutationId,
+      if (existingPartnerId != null) 'id': existingPartnerId,
+      if (wazeUuid != null) 'wazeUuid': wazeUuid,
+      'sourceOrigin': sourceOrigin,
+      'category': category.id,
+      'subtype': subtype,
+      'status': status.id,
+      'severity': severity.id,
+      'lat': position.latitude,
+      'lng': position.longitude,
+      if (magvar != null) 'magvar': magvar,
+      'street': street,
+      'city': city,
+      'notes': notes,
+      'vehicleId': vehicleId,
+      if (photoBase64 != null) 'photoBase64': photoBase64,
+      'verifiedAtMillis': verifiedAtMillis,
+    };
+  }
+}
+
+/// Configuración simplificada apuntando a la única API consolidada del Partner.
 class AppFeedSettings {
   const AppFeedSettings({
-    required this.wazeFeedUrl,
-    required this.partnerFeedUrl,
     required this.partnerApiBaseUrl,
+    required this.apiToken,
     required this.tileRegion,
     required this.vehicleId,
     required this.showPolygonOutline,
   });
 
-  final String wazeFeedUrl;
-  final String partnerFeedUrl;
   final String partnerApiBaseUrl;
+  final String apiToken;
   final WazeTileRegion tileRegion;
   final String vehicleId;
   final bool showPolygonOutline;
 
   AppFeedSettings copyWith({
-    String? wazeFeedUrl,
-    String? partnerFeedUrl,
     String? partnerApiBaseUrl,
+    String? apiToken,
     WazeTileRegion? tileRegion,
     String? vehicleId,
     bool? showPolygonOutline,
   }) {
     return AppFeedSettings(
-      wazeFeedUrl: wazeFeedUrl ?? this.wazeFeedUrl,
-      partnerFeedUrl: partnerFeedUrl ?? this.partnerFeedUrl,
       partnerApiBaseUrl: partnerApiBaseUrl ?? this.partnerApiBaseUrl,
+      apiToken: apiToken ?? this.apiToken,
       tileRegion: tileRegion ?? this.tileRegion,
       vehicleId: vehicleId ?? this.vehicleId,
       showPolygonOutline: showPolygonOutline ?? this.showPolygonOutline,

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -8,6 +9,7 @@ class HazardDetailCard extends StatelessWidget {
   const HazardDetailCard({
     super.key,
     required this.item,
+    required this.distanceFromVehicleMeters,
     required this.onClose,
     required this.onZoomToEvent,
     required this.onNavigateWithWaze,
@@ -15,6 +17,7 @@ class HazardDetailCard extends StatelessWidget {
   });
 
   final MapHazardItem item;
+  final double? distanceFromVehicleMeters;
   final VoidCallback onClose;
   final VoidCallback onZoomToEvent;
   final VoidCallback onNavigateWithWaze;
@@ -31,12 +34,19 @@ class HazardDetailCard extends StatelessWidget {
     return 'Hace ${diff.inDays} d';
   }
 
+  String _formatDistance(double meters) {
+    if (meters < 1000) {
+      return '${meters.round()} m';
+    }
+    return '${(meters / 1000.0).toStringAsFixed(1)} km';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final waze = item.wazeAlert;
-    final partner = item.partnerEvent;
     final coordsText =
         '${item.position.latitude.toStringAsFixed(5)}, ${item.position.longitude.toStringAsFixed(5)}';
+    final headingText = item.cardinalHeadingLabel;
+    final dist = distanceFromVehicleMeters;
 
     return Card(
       elevation: 8,
@@ -88,40 +98,59 @@ class HazardDetailCard extends StatelessWidget {
                             ),
                             child: Text(
                               item.isWazeLive
-                                  ? '${item.colorGroup.shortLabel} (${waze!.reliability}/10)'
-                                  : partner!.status.label,
+                                  ? '${item.colorGroup.shortLabel} (${item.reliability ?? 5}/10)'
+                                  : (item.status?.label ??
+                                        item.colorGroup.shortLabel),
                               style: const TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
                           ),
-                          if (partner != null &&
-                              partner.status == VerificationStatus.validated &&
-                              partner.severity != SeverityLevel.none)
+                          if (item.status == VerificationStatus.validated &&
+                              item.severity != SeverityLevel.none)
                             Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 7,
                                 vertical: 2,
                               ),
                               decoration: BoxDecoration(
-                                color: partner.severity.badgeColor.withValues(
+                                color: item.severity.badgeColor.withValues(
                                   alpha: 0.16,
                                 ),
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Text(
-                                'Severidad ${partner.severity.label}',
+                                'Severidad ${item.severity.label}',
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w700,
-                                  color: partner.severity.badgeColor,
+                                  color: item.severity.badgeColor,
                                 ),
                               ),
                             ),
-                          if (partner != null && partner.pendingSync)
+                          if (item.nearbyReportsCount > 1)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFE0F2FE),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                '×${item.nearbyReportsCount} reportes cercanos',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF0369A1),
+                                ),
+                              ),
+                            ),
+                          if (item.pendingSync)
                             const Tooltip(
-                              message: 'Guardado en dispositivo, pendiente de envío al servidor',
+                              message: 'En cola local, pendiente de envío al servidor',
                               child: Icon(
                                 Icons.cloud_upload_outlined,
                                 size: 16,
@@ -139,7 +168,8 @@ class HazardDetailCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                       Text(
-                        '${item.displaySubtitle} · ${_formatElapsed(item.timestampMillis)}',
+                        '${item.displaySubtitle} · ${_formatElapsed(item.timestampMillis)}'
+                        '${dist != null ? ' · a ${_formatDistance(dist)}' : ''}',
                         style: Theme.of(context).textTheme.bodySmall,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -188,19 +218,54 @@ class HazardDetailCard extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 8),
-            if (waze != null)
+            Wrap(
+              spacing: 10,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (headingText != null)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Transform.rotate(
+                        angle: (item.magvar ?? 0) * (math.pi / 180.0),
+                        child: const Icon(
+                          Icons.navigation_rounded,
+                          size: 15,
+                          color: Color(0xFF0277BD),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Sentido $headingText',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                Text(
+                  'Coord: $coordsText',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+            if (item.isWazeLive) ...[
+              const SizedBox(height: 2),
               Text(
-                'Confianza: ${waze.confidence}/10 · Valoración: ${waze.reportRating}/5 · 👍 ${waze.thumbsUp} · Coord: $coordsText'
-                '${waze.reportDescription.isNotEmpty ? '\nDetalle Waze: "${waze.reportDescription}"' : ''}',
+                'Confianza: ${item.confidence ?? 0}/10 · Valoración: ${item.reportRating ?? 0}/5 · 👍 ${item.thumbsUp ?? 0}'
+                '${item.reportDescription.isNotEmpty ? '\nDetalle Waze: "${item.reportDescription}"' : ''}',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
-            if (partner != null) ...[
+            ] else ...[
+              const SizedBox(height: 2),
               Text(
-                'Móvil: ${partner.vehicleId.isNotEmpty ? partner.vehicleId : "N/D"} · Coord: $coordsText'
-                '${partner.notes.isNotEmpty ? '\nObservación: ${partner.notes}' : ''}',
+                'Registrado por: ${item.vehicleId.isNotEmpty ? item.vehicleId : "N/D"}'
+                '${item.notes.isNotEmpty ? '\nObservación: ${item.notes}' : ''}',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
-              if (partner.photoBase64 != null) ...[
+              if (item.photoBase64 != null) ...[
                 const SizedBox(height: 8),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(8),
@@ -208,7 +273,7 @@ class HazardDetailCard extends StatelessWidget {
                     height: 84,
                     width: double.infinity,
                     child: Image.memory(
-                      base64Decode(partner.photoBase64!),
+                      base64Decode(item.photoBase64!),
                       fit: BoxFit.cover,
                     ),
                   ),

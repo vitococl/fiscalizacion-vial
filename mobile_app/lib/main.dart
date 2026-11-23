@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
 import 'data/repositories/hazards_repository.dart';
-import 'data/services/partner_feed_service.dart';
+import 'data/services/consolidated_api_service.dart';
+import 'data/services/location_service.dart';
 import 'data/services/settings_service.dart';
-import 'data/services/waze_feed_service.dart';
 import 'ui/features/map/view_models/hazards_view_model.dart';
 import 'ui/features/map/views/map_screen.dart';
 
@@ -11,15 +11,13 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
   final settingsService = SettingsService();
-  final wazeService = WazeFeedService();
-  final partnerService = PartnerFeedService();
-  final repository = HazardsRepository(
-    wazeService: wazeService,
-    partnerService: partnerService,
-  );
+  final apiService = ConsolidatedApiService();
+  final locationService = LocationService();
+  final repository = HazardsRepository(apiService: apiService);
   final viewModel = HazardsViewModel(
     repository: repository,
     settingsService: settingsService,
+    locationService: locationService,
   )..initialize();
 
   runApp(FiscalizacionWazeApp(viewModel: viewModel));

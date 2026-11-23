@@ -7,12 +7,12 @@ class SettingsSheet extends StatefulWidget {
   const SettingsSheet({
     super.key,
     required this.currentSettings,
-    required this.isPartnerOnline,
+    required this.isBackendOnline,
     required this.pendingOfflineCount,
   });
 
   final AppFeedSettings currentSettings;
-  final bool isPartnerOnline;
+  final bool isBackendOnline;
   final int pendingOfflineCount;
 
   @override
@@ -21,24 +21,21 @@ class SettingsSheet extends StatefulWidget {
 
 class _SettingsSheetState extends State<SettingsSheet> {
   final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _wazeUrlCtrl;
-  late final TextEditingController _partnerFeedUrlCtrl;
   late final TextEditingController _partnerApiBaseCtrl;
+  late final TextEditingController _apiTokenCtrl;
   late final TextEditingController _vehicleCtrl;
   late WazeTileRegion _region;
   late bool _showPolygon;
+  bool _obscureToken = true;
 
   @override
   void initState() {
     super.initState();
-    _wazeUrlCtrl = TextEditingController(
-      text: widget.currentSettings.wazeFeedUrl,
-    );
-    _partnerFeedUrlCtrl = TextEditingController(
-      text: widget.currentSettings.partnerFeedUrl,
-    );
     _partnerApiBaseCtrl = TextEditingController(
       text: widget.currentSettings.partnerApiBaseUrl,
+    );
+    _apiTokenCtrl = TextEditingController(
+      text: widget.currentSettings.apiToken,
     );
     _vehicleCtrl = TextEditingController(
       text: widget.currentSettings.vehicleId,
@@ -49,32 +46,18 @@ class _SettingsSheetState extends State<SettingsSheet> {
 
   @override
   void dispose() {
-    _wazeUrlCtrl.dispose();
-    _partnerFeedUrlCtrl.dispose();
     _partnerApiBaseCtrl.dispose();
+    _apiTokenCtrl.dispose();
     _vehicleCtrl.dispose();
     super.dispose();
-  }
-
-  void _applyBackendBaseToFeeds() {
-    final rawBase = _partnerApiBaseCtrl.text.trim();
-    final cleanBase = rawBase.endsWith('/')
-        ? rawBase.substring(0, rawBase.length - 1)
-        : rawBase;
-    if (cleanBase.isEmpty) return;
-    setState(() {
-      _wazeUrlCtrl.text = '$cleanBase/api/waze-feed';
-      _partnerFeedUrlCtrl.text = '$cleanBase/api/partner-feed';
-    });
   }
 
   void _save() {
     if (!_formKey.currentState!.validate()) return;
     Navigator.of(context).pop(
       AppFeedSettings(
-        wazeFeedUrl: _wazeUrlCtrl.text.trim(),
-        partnerFeedUrl: _partnerFeedUrlCtrl.text.trim(),
         partnerApiBaseUrl: _partnerApiBaseCtrl.text.trim(),
+        apiToken: _apiTokenCtrl.text.trim(),
         tileRegion: _region,
         vehicleId: _vehicleCtrl.text.trim(),
         showPolygonOutline: _showPolygon,
@@ -114,7 +97,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Configuración de Feeds y Móvil',
+                        'Configuración de API y Móvil',
                         style: Theme.of(context).textTheme.titleMedium
                             ?.copyWith(fontWeight: FontWeight.bold),
                       ),
@@ -129,7 +112,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: widget.isPartnerOnline
+                    color: widget.isBackendOnline
                         ? const Color(0xFFE8F5E9)
                         : const Color(0xFFFFF8E1),
                     borderRadius: BorderRadius.circular(10),
@@ -137,10 +120,10 @@ class _SettingsSheetState extends State<SettingsSheet> {
                   child: Row(
                     children: [
                       Icon(
-                        widget.isPartnerOnline
+                        widget.isBackendOnline
                             ? Icons.cloud_done_rounded
                             : Icons.cloud_off_rounded,
-                        color: widget.isPartnerOnline
+                        color: widget.isBackendOnline
                             ? const Color(0xFF2E7D32)
                             : const Color(0xFFEF6C00),
                         size: 20,
@@ -148,9 +131,9 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          widget.isPartnerOnline
-                              ? 'Repositorio del Partner conectado'
-                              : 'Modo autónomo local activo (${widget.pendingOfflineCount} pendientes de sincronizar)',
+                          widget.isBackendOnline
+                              ? 'Conectado a la API consolidada del Partner (${widget.pendingOfflineCount} en cola)'
+                              : 'Sin conexión o token pendiente · Cola offline (${widget.pendingOfflineCount} pendientes)',
                           style: const TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
@@ -162,18 +145,19 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 ),
                 const SizedBox(height: 16),
                 TextFormField(
-                  controller: _wazeUrlCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'URL Feed Waze Partner Hub (JSON)',
-                    helperText: 'Puedes usar el proxy del backend (/api/waze-feed) o una URL directa de Partner Hub',
+                  controller: _partnerApiBaseCtrl,
+                  decoration: InputDecoration(
+                    labelText: 'URL Base API Consolidada del Partner',
+                    helperText:
+                        'Ej. https://tu-tunel.trycloudflare.com (Defecto: ${SettingsService.defaultBackendBaseUrl})',
                     helperMaxLines: 2,
-                    prefixIcon: Icon(Icons.rss_feed_rounded),
-                    border: OutlineInputBorder(),
+                    prefixIcon: const Icon(Icons.dns_rounded),
+                    border: const OutlineInputBorder(),
                     isDense: true,
                   ),
                   validator: (v) {
                     if (v == null || v.trim().isEmpty) {
-                      return 'Ingresa la URL del feed de Waze';
+                      return 'Ingresa la URL base de la API del Partner';
                     }
                     final uri = Uri.tryParse(v.trim());
                     if (uri == null || !uri.hasScheme) {
@@ -184,50 +168,28 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 ),
                 const SizedBox(height: 14),
                 TextFormField(
-                  controller: _partnerFeedUrlCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'URL Feed Propio del Partner (JSON)',
-                    helperText: 'Endpoint JSON que expone los eventos validados, descartados y solucionados',
-                    helperMaxLines: 2,
-                    prefixIcon: Icon(Icons.verified_outlined),
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  validator: (v) {
-                    if (v == null || v.trim().isEmpty) {
-                      return 'Ingresa la URL del feed del partner';
-                    }
-                    final uri = Uri.tryParse(v.trim());
-                    if (uri == null || !uri.hasScheme) {
-                      return 'Ingresa una URL válida';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 14),
-                TextFormField(
-                  controller: _partnerApiBaseCtrl,
+                  controller: _apiTokenCtrl,
+                  obscureText: _obscureToken,
                   decoration: InputDecoration(
-                    labelText: 'URL Base Repositorio Partner (POST/PUT)',
-                    helperText:
-                        'Emulador Android: http://10.0.2.2:3000 · Red local: http://<IP-PC>:3000 (Defecto: ${SettingsService.defaultBackendBaseUrl})',
+                    labelText: 'Token de Seguridad (API_TOKEN)',
+                    helperText: 'Clave compartida definida en API_TOKEN dentro del .env del servidor',
                     helperMaxLines: 2,
-                    prefixIcon: const Icon(Icons.dns_rounded),
+                    prefixIcon: const Icon(Icons.key_rounded),
                     suffixIcon: IconButton(
-                      tooltip:
-                          'Autocompletar URLs de feeds desde este servidor',
-                      onPressed: _applyBackendBaseToFeeds,
-                      icon: const Icon(Icons.auto_fix_high_rounded),
+                      tooltip: _obscureToken
+                          ? 'Mostrar token'
+                          : 'Ocultar token',
+                      onPressed: () =>
+                          setState(() => _obscureToken = !_obscureToken),
+                      icon: Icon(
+                        _obscureToken
+                            ? Icons.visibility_rounded
+                            : Icons.visibility_off_rounded,
+                      ),
                     ),
                     border: const OutlineInputBorder(),
                     isDense: true,
                   ),
-                  validator: (v) {
-                    if (v == null || v.trim().isEmpty) {
-                      return 'Ingresa la URL base del servidor del partner';
-                    }
-                    return null;
-                  },
                 ),
                 const SizedBox(height: 14),
                 DropdownButtonFormField<WazeTileRegion>(
@@ -251,7 +213,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                   controller: _vehicleCtrl,
                   textCapitalization: TextCapitalization.characters,
                   decoration: const InputDecoration(
-                    labelText: 'Identificador predeterminado del vehículo',
+                    labelText: 'Identificador del vehículo fiscalizador',
                     prefixIcon: Icon(Icons.local_shipping_rounded),
                     border: OutlineInputBorder(),
                     isDense: true,
@@ -262,7 +224,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Mostrar contorno del polígono operativo'),
                   subtitle: const Text(
-                    'Calculado automáticamente con los puntos de ambos feeds',
+                    'Precalculado en el backend a partir de la huella del feed',
                   ),
                   value: _showPolygon,
                   onChanged: (val) => setState(() => _showPolygon = val),
@@ -275,7 +237,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                   ),
                   icon: const Icon(Icons.check_rounded),
                   label: const Text(
-                    'Guardar y Actualizar Feeds',
+                    'Guardar y Sincronizar',
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),

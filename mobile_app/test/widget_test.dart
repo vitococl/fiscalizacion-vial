@@ -1,32 +1,27 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:latlong2/latlong.dart';
 import 'package:waze_fiscalizacion/domain/models/hazard_category.dart';
 import 'package:waze_fiscalizacion/domain/models/hazard_models.dart';
 import 'package:waze_fiscalizacion/ui/core/widgets/hazard_pin_widget.dart';
 
 void main() {
   testWidgets(
-    'HazardPinWidget renderiza el ícono del tipo de peligro y responde al toque',
+    'HazardPinWidget renderiza el ícono del peligro, contador de densidad y responde al toque',
     (WidgetTester tester) async {
       var tapped = false;
-      final alert = WazeHazardAlert(
-        uuid: 'test-uuid',
-        category: HazardCategory.pothole,
-        rawType: 'HAZARD',
-        rawSubtype: 'HAZARD_ON_ROAD_POT_HOLE',
-        position: const LatLng(-33.48895, -70.739279),
-        pubMillis: 1794830001000,
-        reliability: 10,
-        confidence: 5,
-        reportRating: 3,
-        thumbsUp: 2,
-        street: 'Real Audiencia',
-        city: 'Maipú',
-        country: 'CI',
-        reportDescription: '',
-      );
-      final item = MapHazardItem.fromWaze(alert);
+      final item = MapHazardItem.fromConsolidatedJson({
+        'id': 'waze_test',
+        'source': 'waze',
+        'wazeUuid': 'test-uuid',
+        'category': 'pothole',
+        'reliability': 10,
+        'lat': -33.48895,
+        'lng': -70.739279,
+        'nearbyReportsCount': 4,
+        'street': 'Real Audiencia',
+        'city': 'Maipú',
+        'timestampMillis': 1800000000000,
+      });
 
       await tester.pumpWidget(
         MaterialApp(
@@ -43,6 +38,7 @@ void main() {
       );
 
       expect(find.byIcon(HazardCategory.pothole.icon), findsOneWidget);
+      expect(find.text('×4'), findsOneWidget);
       await tester.tap(find.byType(HazardPinWidget));
       expect(tapped, isTrue);
     },
