@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../../data/services/settings_service.dart';
 import '../../../../domain/models/hazard_models.dart';
@@ -24,6 +25,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
   late final TextEditingController _partnerApiBaseCtrl;
   late final TextEditingController _apiTokenCtrl;
   late final TextEditingController _vehicleCtrl;
+  late final TextEditingController _refreshMinCtrl;
   late WazeTileRegion _region;
   late bool _showPolygon;
   bool _obscureToken = true;
@@ -40,6 +42,9 @@ class _SettingsSheetState extends State<SettingsSheet> {
     _vehicleCtrl = TextEditingController(
       text: widget.currentSettings.vehicleId,
     );
+    _refreshMinCtrl = TextEditingController(
+      text: widget.currentSettings.autoRefreshMinutes.toString(),
+    );
     _region = widget.currentSettings.tileRegion;
     _showPolygon = widget.currentSettings.showPolygonOutline;
   }
@@ -49,11 +54,16 @@ class _SettingsSheetState extends State<SettingsSheet> {
     _partnerApiBaseCtrl.dispose();
     _apiTokenCtrl.dispose();
     _vehicleCtrl.dispose();
+    _refreshMinCtrl.dispose();
     super.dispose();
   }
 
   void _save() {
     if (!_formKey.currentState!.validate()) return;
+    final parsedMins = (int.tryParse(_refreshMinCtrl.text.trim()) ?? 1).clamp(
+      1,
+      120,
+    );
     Navigator.of(context).pop(
       AppFeedSettings(
         partnerApiBaseUrl: _partnerApiBaseCtrl.text.trim(),
@@ -61,6 +71,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
         tileRegion: _region,
         vehicleId: _vehicleCtrl.text.trim(),
         showPolygonOutline: _showPolygon,
+        autoRefreshMinutes: parsedMins,
       ),
     );
   }
@@ -192,6 +203,50 @@ class _SettingsSheetState extends State<SettingsSheet> {
                   ),
                 ),
                 const SizedBox(height: 14),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: TextFormField(
+                        controller: _vehicleCtrl,
+                        textCapitalization: TextCapitalization.characters,
+                        decoration: const InputDecoration(
+                          labelText: 'ID del móvil',
+                          prefixIcon: Icon(Icons.local_shipping_rounded),
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: TextFormField(
+                        controller: _refreshMinCtrl,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                        ],
+                        decoration: const InputDecoration(
+                          labelText: 'Auto-refresco',
+                          suffixText: 'min',
+                          prefixIcon: Icon(Icons.timer_outlined),
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        validator: (v) {
+                          final n = int.tryParse((v ?? '').trim());
+                          if (n == null || n < 1 || n > 120) {
+                            return '1–120 min';
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
                 DropdownButtonFormField<WazeTileRegion>(
                   initialValue: _region,
                   decoration: const InputDecoration(
@@ -207,17 +262,6 @@ class _SettingsSheetState extends State<SettingsSheet> {
                   onChanged: (val) {
                     if (val != null) setState(() => _region = val);
                   },
-                ),
-                const SizedBox(height: 14),
-                TextFormField(
-                  controller: _vehicleCtrl,
-                  textCapitalization: TextCapitalization.characters,
-                  decoration: const InputDecoration(
-                    labelText: 'Identificador del vehículo fiscalizador',
-                    prefixIcon: Icon(Icons.local_shipping_rounded),
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
                 ),
                 const SizedBox(height: 6),
                 SwitchListTile(

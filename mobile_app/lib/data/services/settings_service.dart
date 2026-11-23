@@ -9,6 +9,7 @@ class SettingsService {
   static const _kTileRegion = 'settings.tile_region';
   static const _kVehicleId = 'settings.vehicle_id';
   static const _kShowPolygon = 'settings.show_polygon';
+  static const _kAutoRefreshMinutes = 'settings.auto_refresh_minutes';
 
   static const _envBackendUrl = String.fromEnvironment('DEFAULT_BACKEND_URL');
   static const _envApiToken = String.fromEnvironment('DEFAULT_API_TOKEN');
@@ -35,6 +36,8 @@ class SettingsService {
         ? savedToken.trim()
         : _envApiToken.trim();
 
+    final mins = (prefs.getInt(_kAutoRefreshMinutes) ?? 1).clamp(1, 120);
+
     return AppFeedSettings(
       partnerApiBaseUrl: effectiveBase,
       apiToken: effectiveToken,
@@ -45,6 +48,7 @@ class SettingsService {
           ? prefs.getString(_kVehicleId)!.trim()
           : 'MOVIL-01',
       showPolygonOutline: prefs.getBool(_kShowPolygon) ?? true,
+      autoRefreshMinutes: mins,
     );
   }
 
@@ -56,6 +60,10 @@ class SettingsService {
     await prefs.setString(_kTileRegion, settings.tileRegion.id);
     await prefs.setString(_kVehicleId, settings.vehicleId.trim());
     await prefs.setBool(_kShowPolygon, settings.showPolygonOutline);
+    await prefs.setInt(
+      _kAutoRefreshMinutes,
+      settings.autoRefreshMinutes.clamp(1, 120),
+    );
   }
 
   static String _stripTrailingSlash(String input) {

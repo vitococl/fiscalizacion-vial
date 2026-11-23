@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Waze Partner Hub — Panel de Fiscalización Vial
 // @namespace    https://partner.fiscalizacion.waze.local/
-// @version      1.3.0
+// @version      1.4.0
 // @description  Agrega el módulo "Fiscalización" en la barra lateral de Waze Partner Hub con listado filtrable, KPIs, protección API_TOKEN, gestión de estados (Validado, Descartado, Solucionado), creación manual, exportación CSV y mapa oficial Waze sincronizado.
 // @author       Partner Fiscalización
 // @match        https://www.waze.com/partnerhub*
@@ -61,6 +61,11 @@
   );
   let apiToken = getStored('apiToken', '');
   let operatorId = getStored('operatorId', 'CENTRAL-01');
+  let consoleRefreshMinutes = Math.max(
+    1,
+    Math.round(Number(getStored('consoleRefreshMinutes', 1)) || 1)
+  );
+  let consolePollTimer = null;
 
   // --- Cliente HTTP compatible con Tampermonkey (evita CORS / Mixed-Content) y navegador ---
   function apiRequest(method, path, bodyObj) {
@@ -323,7 +328,7 @@
     <div id="wfisc-left-panel">
       <div class="wfisc-header">
         <div class="wfisc-title-row">
-          <div class="wfisc-title">🛡️ Fiscalización Vial <span style="font-size:10.5px;background:#e2e8f0;color:#475569;padding:1px 6px;border-radius:99px;font-weight:700">v1.3.0</span> <span id="wfisc-visible-count" style="font-size:12px;color:#0284c7;font-weight:700"></span></div>
+          <div class="wfisc-title">🛡️ Fiscalización Vial <span style="font-size:10.5px;background:#e2e8f0;color:#475569;padding:1px 6px;border-radius:99px;font-weight:700">v1.4.0</span> <span id="wfisc-visible-count" style="font-size:12px;color:#0284c7;font-weight:700"></span></div>
           ${IS_STANDALONE ? '' : '<button class="wfisc-btn" id="wfisc-close-ws" title="Volver a vista Partner Hub">✕ Cerrar</button>'}
         </div>
         <div class="wfisc-sub" id="wfisc-sync-status">Conectando con API del Partner...</div>
@@ -1117,10 +1122,11 @@
   }
 
   function openConfigModal() {
+    const currentBackendMins = feedData?.backendRefreshMinutes || 1;
     modalBackdrop.style.display = 'flex';
     modalBackdrop.innerHTML = `
       <div class="wfisc-modal">
-        <div style="font-size:16px;font-weight:800;margin-bottom:10px">⚙️ Configuración de Conexión</div>
+        <div style="font-size:16px;font-weight:800;margin-bottom:10px">⚙️ Configuración de Conexión y Auto-refresco</div>
         <div class="wfisc-form-group">
           <label>URL Base API del Partner</label>
           <input class="wfisc-input" id="wfisc-cfg-url" value="${escapeHtml(apiBaseUrl)}" placeholder="https://tu-tunel.trycloudflare.com" />
@@ -1135,6 +1141,16 @@
         <div class="wfisc-form-group">
           <label>Identificador del Operador / Mesa Central</label>
           <input class="wfisc-input" id="wfisc-cfg-op" value="${escapeHtml(operatorId)}" placeholder="CENTRAL-01" />
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <div class="wfisc-form-group">
+            <label>Auto-refresco Consola (min)</label>
+            <input type="number" min="1" max="120" step="1" class="wfisc-input" id="wfisc-cfg-console-min" value="${consoleRefreshMinutes}" />
+          </div>
+          <div class="wfisc-form-group">
+            <label>Auto-refresco Backend (min)</label>
+            <input type="number" min="1" max="120" step="1" class="wfisc-input" id="wfisc-cfg-backend-min" value="${currentBackendMins}" />
+          </div>
         </div>
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
           <button class="wfisc-btn" id="wfisc-cfg-cancel">Cancelar</button>
@@ -1166,9 +1182,42 @@
         operatorId =
           modalBackdrop.querySelector('#wfisc-cfg-op').value.trim() ||
           'CENTRAL-01';
+        const newConsoleMin = Math.max(
+          1,
+          Math.min(
+            120,
+            Math.round(
+              Number(modalBackdrop.querySelector('#wfisc-cfg-console-min').value) || 1
+            )
+          )
+        );
+        const newBackendMin = Math.max(
+          1,
+          Math.min(
+            120,
+            Math.round(
+              Number(modalBackdrop.querySelector('#wfisc-cfg-backend-min').value) || 1
+            )
+          )
+        );
+
+        consoleRefreshMinutes = newConsoleMin;
         setStored('apiBaseUrl', apiBaseUrl);
         setStored('apiToken', apiToken);
         setStored('operatorId', operatorId);
+        setStored('consoleRefreshMinutes', consoleRefreshMinutes);
+        scheduleConsolePolling();
+
+        if (newBackendMin !== currentBackendMins) {
+          try {
+            await apiRequest('PUT', '/api/settings', {
+              wazeRefreshMinutes: newBackendMin,
+            });
+          } catch {
+            // Continuar aunque falle cambio remoto
+          }
+        }
+
         modalBackdrop.style.display = 'none';
         hasFittedInitialBounds = false;
         await refreshConsolidatedFeed();
@@ -1277,7 +1326,7 @@
         statusEl.textContent = `Datos de Waze en caché (${data.wazeError || 'sin respuesta'}) · ${nowStr}`;
       } else {
         statusEl.className = 'wfisc-sub';
-        statusEl.textContent = `Consolidado en vivo · act. ${nowStr} · Operador: ${operatorId}`;
+        statusEl.textContent = `Consolidado en vivo · act. ${nowStr} (cada ${consoleRefreshMinutes} min) · Operador: ${operatorId}`;
       }
       renderAll();
       if (isWorkspaceOpen && mapInstance && !hasFittedInitialBounds && data.bbox) {
@@ -1308,6 +1357,14 @@
     toggleWorkspace(true);
   }
 
+  function scheduleConsolePolling() {
+    if (consolePollTimer) clearInterval(consolePollTimer);
+    consolePollTimer = setInterval(
+      refreshConsolidatedFeed,
+      consoleRefreshMinutes * 60 * 1000
+    );
+  }
+
   refreshConsolidatedFeed();
-  setInterval(refreshConsolidatedFeed, 60000);
+  scheduleConsolePolling();
 })();

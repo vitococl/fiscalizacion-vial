@@ -18,7 +18,7 @@ if (fs.existsSync(envPath) && typeof process.loadEnvFile === 'function') {
 }
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024; // 10 MB (supports optional compressed photos)
-const WAZE_CACHE_TTL_MS = 30_000; // Minimum 30s between upstream calls per Waze Polling Contract
+const MIN_WAZE_CACHE_TTL_MS = 30_000; // Minimum 30s between upstream calls per Waze Polling Contract
 const WAZE_FETCH_TIMEOUT_MS = 10_000;
 const COOLDOWN_MS_24H = 24 * 60 * 60 * 1000;
 
@@ -371,6 +371,13 @@ function createPartnerBackend(options = {}) {
   const apiToken = String(
     options.apiToken ?? process.env.API_TOKEN ?? ''
   ).trim();
+  let wazeRefreshMinutes = Math.max(
+    1,
+    Math.round(
+      Number(options.wazeRefreshMinutes ?? process.env.WAZE_REFRESH_MINUTES ?? 1) || 1
+    )
+  );
+  const enableBackgroundPoll = Boolean(options.enableBackgroundPoll);
   const fetchImpl = options.fetchImpl ?? global.fetch;
 
   if (dbPath !== ':memory:') {
@@ -436,8 +443,12 @@ function createPartnerBackend(options = {}) {
     }
 
     const now = Date.now();
+    const effectiveTtlMs = Math.max(
+      MIN_WAZE_CACHE_TTL_MS,
+      wazeRefreshMinutes * 60 * 1000
+    );
     const cached = wazeCache.get(targetUrl);
-    if (cached && now - cached.fetchedAtMillis < WAZE_CACHE_TTL_MS) {
+    if (cached && now - cached.fetchedAtMillis < effectiveTtlMs) {
       return {
         payload: cached.payload,
         stale: false,
@@ -778,6 +789,7 @@ function createPartnerBackend(options = {}) {
     return {
       partnerName,
       generatedAtMillis: nowMillis,
+      backendRefreshMinutes: wazeRefreshMinutes,
       tileRegion,
       wazeStale: wazeResult.stale,
       lastWazeSyncMillis: wazeResult.fetchedAtMillis,
@@ -1243,6 +1255,29 @@ function createPartnerBackend(options = {}) {
     res.end(html);
   }
 
+  let bgPollTimer = null;
+
+  function rescheduleBackgroundPoll() {
+    if (bgPollTimer) {
+      clearInterval(bgPollTimer);
+      bgPollTimer = null;
+    }
+    if (!enableBackgroundPoll || !defaultWazeFeedUrl) return;
+    const intervalMs = wazeRefreshMinutes * 60 * 1000;
+    bgPollTimer = setInterval(() => {
+      wazeCache.delete(defaultWazeFeedUrl.trim());
+      fetchUpstreamWaze().catch(() => {});
+    }, intervalMs);
+    if (typeof bgPollTimer.unref === 'function') {
+      bgPollTimer.unref();
+    }
+  }
+
+  if (enableBackgroundPoll && defaultWazeFeedUrl) {
+    fetchUpstreamWaze().catch(() => {});
+    rescheduleBackgroundPoll();
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       if (req.method === 'OPTIONS') {
@@ -1263,6 +1298,7 @@ function createPartnerBackend(options = {}) {
           ok: true,
           partnerName,
           authRequired: Boolean(apiToken),
+          backendRefreshMinutes: wazeRefreshMinutes,
           hasDefaultWazeFeed: Boolean(defaultWazeFeedUrl),
           categoryRadiiMeters: CATEGORY_RADIUS_METERS,
           timestamp: Date.now(),
@@ -1294,6 +1330,29 @@ function createPartnerBackend(options = {}) {
             { 'WWW-Authenticate': 'Bearer realm="PartnerAPI"' }
           );
         }
+      }
+
+      if (req.method === 'GET' && pathname === '/api/settings') {
+        return sendJson(res, 200, {
+          backendRefreshMinutes: wazeRefreshMinutes,
+        });
+      }
+
+      if (req.method === 'PUT' && pathname === '/api/settings') {
+        const body = await readJsonBody(req);
+        const mins = Math.round(Number(body.wazeRefreshMinutes ?? body.backendRefreshMinutes));
+        if (!Number.isFinite(mins) || mins < 1 || mins > 120) {
+          return sendJson(res, 400, {
+            error:
+              'La frecuencia de auto-refresco del backend debe estar entre 1 y 120 minutos.',
+          });
+        }
+        wazeRefreshMinutes = mins;
+        rescheduleBackgroundPoll();
+        return sendJson(res, 200, {
+          ok: true,
+          backendRefreshMinutes: wazeRefreshMinutes,
+        });
       }
 
       if (
@@ -1352,10 +1411,10 @@ function createPartnerBackend(options = {}) {
 if (require.main === module) {
   const port = Number(process.env.PORT || 3000);
   const host = process.env.HOST || '0.0.0.0';
-  const { server } = createPartnerBackend();
+  const { server } = createPartnerBackend({ enableBackgroundPoll: true });
   server.listen(port, host, () => {
     console.log(
-      `[Partner Backend] Escuchando en http://${host}:${port} (Consolidado: /api/consolidated-feed | Partner: /api/partner-feed | Panel: /panel | Tampermonkey: /tampermonkey/waze_partnerhub_fiscalizacion.user.js)`
+      `[Partner Backend] Escuchando en http://${host}:${port} (Auto-refresco Waze: ${process.env.WAZE_REFRESH_MINUTES || 1} min | Consolidado: /api/consolidated-feed | Partner: /api/partner-feed | Panel: /panel)`
     );
   });
 }

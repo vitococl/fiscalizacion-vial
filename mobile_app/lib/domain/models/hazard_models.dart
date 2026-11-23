@@ -397,6 +397,7 @@ class AppFeedSettings {
     required this.tileRegion,
     required this.vehicleId,
     required this.showPolygonOutline,
+    this.autoRefreshMinutes = 1,
   });
 
   final String partnerApiBaseUrl;
@@ -404,6 +405,7 @@ class AppFeedSettings {
   final WazeTileRegion tileRegion;
   final String vehicleId;
   final bool showPolygonOutline;
+  final int autoRefreshMinutes;
 
   AppFeedSettings copyWith({
     String? partnerApiBaseUrl,
@@ -411,6 +413,7 @@ class AppFeedSettings {
     WazeTileRegion? tileRegion,
     String? vehicleId,
     bool? showPolygonOutline,
+    int? autoRefreshMinutes,
   }) {
     return AppFeedSettings(
       partnerApiBaseUrl: partnerApiBaseUrl ?? this.partnerApiBaseUrl,
@@ -418,6 +421,7 @@ class AppFeedSettings {
       tileRegion: tileRegion ?? this.tileRegion,
       vehicleId: vehicleId ?? this.vehicleId,
       showPolygonOutline: showPolygonOutline ?? this.showPolygonOutline,
+      autoRefreshMinutes: autoRefreshMinutes ?? this.autoRefreshMinutes,
     );
   }
 }

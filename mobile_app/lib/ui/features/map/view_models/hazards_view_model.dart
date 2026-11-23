@@ -23,7 +23,6 @@ class HazardsViewModel extends ChangeNotifier {
   final SettingsService settingsService;
   final LocationService locationService;
 
-  static const _pollInterval = Duration(seconds: 60);
   Timer? _pollTimer;
   StreamSubscription<VehicleLocationSnapshot>? _locationSub;
 
@@ -162,9 +161,13 @@ class HazardsViewModel extends ChangeNotifier {
     _settings = await settingsService.loadSettings();
     await refreshFeeds(isBackgroundPoll: false);
     _initVehicleTracking();
+    _rescheduleAutoRefresh();
+  }
 
+  void _rescheduleAutoRefresh() {
     _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(_pollInterval, (_) {
+    final mins = (_settings?.autoRefreshMinutes ?? 1).clamp(1, 120);
+    _pollTimer = Timer.periodic(Duration(minutes: mins), (_) {
       refreshFeeds(isBackgroundPoll: true);
     });
   }
@@ -381,6 +384,7 @@ class HazardsViewModel extends ChangeNotifier {
         _settings?.partnerApiBaseUrl != updated.partnerApiBaseUrl;
     _settings = updated;
     await settingsService.saveSettings(updated);
+    _rescheduleAutoRefresh();
     if (urlChanged) {
       _needsInitialCameraFit = true;
     }

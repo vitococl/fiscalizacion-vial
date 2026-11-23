@@ -1,6 +1,7 @@
-# Secrets & environment
+# Secrets, environment & local agent skills
 .env
 backend/.env
+.agents/
 
 # Backend data & dependencies
 backend/data/*.db

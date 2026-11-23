@@ -228,4 +228,17 @@ test('API_TOKEN protects endpoints with 401 when missing/invalid and allows Bear
   // Valid query param token -> 200 (useful for external Partner Feed consumers)
   const okQuery = await fetch(`${base}/api/partner-feed?token=secreto_piloto_123`);
   assert.equal(okQuery.status, 200);
+
+  // Dynamic backend auto-refresh setting in minutes
+  const putSettings = await fetch(`${base}/api/settings`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer secreto_piloto_123',
+    },
+    body: JSON.stringify({ wazeRefreshMinutes: 3 }),
+  });
+  assert.equal(putSettings.status, 200);
+  const updatedCfg = await putSettings.json();
+  assert.equal(updatedCfg.backendRefreshMinutes, 3);
 });

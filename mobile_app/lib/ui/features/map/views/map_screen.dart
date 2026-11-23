@@ -445,61 +445,20 @@ class _MapScreenState extends State<MapScreen> {
                 ),
               ),
 
-              // 3. Botón izquierdo para reportar nuevo hallazgo directo desde el móvil (3.3)
-              if (vm.selectedItem == null)
-                Positioned(
-                  left: 12,
-                  bottom: 36,
-                  child: FloatingActionButton.extended(
-                    heroTag: 'btn_new_field_report',
-                    backgroundColor: const Color(0xFF0277BD),
-                    foregroundColor: Colors.white,
-                    onPressed: () => _openVerificationOrNewReportSheet(),
-                    icon: const Icon(Icons.add_location_alt_rounded),
-                    label: const Text(
-                      'Reportar hallazgo',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                ),
-
-              // 4. Controles flotantes derechos (Norte fijo, Mi GPS, Polígono, Zoom +/-, Lista)
+              // 3. Controles flotantes derechos (Reportar hallazgo, Mi GPS, Polígono, Zoom +/-, Lista)
               Positioned(
                 right: 12,
                 bottom: vm.selectedItem != null ? 255 : 28,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Tooltip(
-                      message: 'Norte siempre arriba (rotación bloqueada)',
-                      child: Material(
-                        elevation: 3,
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                        child: const Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 6,
-                          ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.navigation_rounded,
-                                size: 16,
-                                color: Color(0xFFD32F2F),
-                              ),
-                              Text(
-                                'N',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w900,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
+                    FloatingActionButton.small(
+                      heroTag: 'btn_new_field_report',
+                      tooltip: 'Reportar nuevo hallazgo en mi ubicación',
+                      backgroundColor: const Color(0xFF0277BD),
+                      foregroundColor: Colors.white,
+                      onPressed: () => _openVerificationOrNewReportSheet(),
+                      child: const Icon(Icons.add_location_alt_rounded),
                     ),
                     const SizedBox(height: 8),
                     FloatingActionButton.small(
