@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../../../data/services/settings_service.dart';
 import '../../../../domain/models/hazard_models.dart';
@@ -29,6 +30,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
   late WazeTileRegion _region;
   late bool _showPolygon;
   bool _obscureToken = true;
+  String _versionLabel = '1.4.0 (5)';
 
   @override
   void initState() {
@@ -47,6 +49,21 @@ class _SettingsSheetState extends State<SettingsSheet> {
     );
     _region = widget.currentSettings.tileRegion;
     _showPolygon = widget.currentSettings.showPolygonOutline;
+    _loadPackageVersion();
+  }
+
+  Future<void> _loadPackageVersion() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (!mounted) return;
+      setState(() {
+        _versionLabel = info.buildNumber.isNotEmpty
+            ? '${info.version} (${info.buildNumber})'
+            : info.version;
+      });
+    } catch (_) {
+      // Mantener etiqueta predeterminada en entornos de prueba
+    }
   }
 
   @override
@@ -84,7 +101,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
       padding: EdgeInsets.only(bottom: bottomInset),
       child: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 18),
           child: Form(
             key: _formKey,
             child: Column(
@@ -154,14 +171,12 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
                 TextFormField(
                   controller: _partnerApiBaseCtrl,
                   decoration: InputDecoration(
                     labelText: 'URL Base API Consolidada del Partner',
-                    helperText:
-                        'Ej. https://tu-tunel.trycloudflare.com (Defecto: ${SettingsService.defaultBackendBaseUrl})',
-                    helperMaxLines: 2,
+                    hintText: SettingsService.defaultBackendBaseUrl,
                     prefixIcon: const Icon(Icons.dns_rounded),
                     border: const OutlineInputBorder(),
                     isDense: true,
@@ -177,14 +192,12 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     return null;
                   },
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
                 TextFormField(
                   controller: _apiTokenCtrl,
                   obscureText: _obscureToken,
                   decoration: InputDecoration(
                     labelText: 'Token de Seguridad (API_TOKEN)',
-                    helperText: 'Clave compartida definida en API_TOKEN dentro del .env del servidor',
-                    helperMaxLines: 2,
                     prefixIcon: const Icon(Icons.key_rounded),
                     suffixIcon: IconButton(
                       tooltip: _obscureToken
@@ -202,7 +215,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     isDense: true,
                   ),
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -246,7 +259,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
                 DropdownButtonFormField<WazeTileRegion>(
                   initialValue: _region,
                   decoration: const InputDecoration(
@@ -263,17 +276,14 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     if (val != null) setState(() => _region = val);
                   },
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 4),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Mostrar contorno del polígono operativo'),
-                  subtitle: const Text(
-                    'Precalculado en el backend a partir de la huella del feed',
-                  ),
                   value: _showPolygon,
                   onChanged: (val) => setState(() => _showPolygon = val),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 FilledButton.icon(
                   onPressed: _save,
                   style: FilledButton.styleFrom(
@@ -284,6 +294,44 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     'Guardar y Sincronizar',
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
+                ),
+                const SizedBox(height: 14),
+                const Divider(height: 1),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(9),
+                      child: Image.asset(
+                        'assets/icon/app_icon.png',
+                        width: 38,
+                        height: 38,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Acerca de Fiscalización Vial · v$_versionLabel',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            'Inspección vial en terreno integrada con Waze Partner Hub.',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: Colors.grey.shade600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

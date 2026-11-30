@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -23,7 +24,14 @@ class HazardsViewModel extends ChangeNotifier {
   final SettingsService settingsService;
   final LocationService locationService;
 
+  static const _lifecycleChannel = MethodChannel(
+    'cl.partner.fiscalizacion/app_lifecycle',
+  );
+  static const _backgroundAutoCloseDuration = Duration(minutes: 10);
+
   Timer? _pollTimer;
+  Timer? _backgroundCloseTimer;
+  DateTime? _backgroundEnteredAt;
   StreamSubscription<VehicleLocationSnapshot>? _locationSub;
 
   AppFeedSettings? _settings;
@@ -415,9 +423,63 @@ class HazardsViewModel extends ChangeNotifier {
     return launchUrl(universalWazeUri, mode: LaunchMode.externalApplication);
   }
 
+  /// Pausa GPS y refrescos periódicos al pasar a segundo plano y programa auto-cierre a los 10 min.
+  void onEnterBackground() {
+    if (_backgroundEnteredAt != null) return;
+    _backgroundEnteredAt = DateTime.now();
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    if (_locationSub != null && !_locationSub!.isPaused) {
+      _locationSub!.pause();
+    }
+    _backgroundCloseTimer?.cancel();
+    _backgroundCloseTimer = Timer(_backgroundAutoCloseDuration, () {
+      closeApplication();
+    });
+  }
+
+  /// Reanuda GPS y refrescos cuando la app vuelve a primer plano antes de los 10 min.
+  void onEnterForeground() {
+    final enteredAt = _backgroundEnteredAt;
+    _backgroundEnteredAt = null;
+    _backgroundCloseTimer?.cancel();
+    _backgroundCloseTimer = null;
+
+    if (_locationSub != null && _locationSub!.isPaused) {
+      _locationSub!.resume();
+    }
+    _rescheduleAutoRefresh();
+
+    if (enteredAt != null &&
+        DateTime.now().difference(enteredAt) >= const Duration(seconds: 30)) {
+      refreshFeeds(isBackgroundPoll: true);
+    }
+  }
+
+  /// Libera recursos activos y solicita al sistema cerrar por completo la aplicación.
+  Future<void> closeApplication() async {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _backgroundCloseTimer?.cancel();
+    _backgroundCloseTimer = null;
+    await _locationSub?.cancel();
+    _locationSub = null;
+
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        await _lifecycleChannel.invokeMethod<void>('closeApp');
+        return;
+      } catch (_) {
+        // Respaldo estándar si el canal nativo falla
+      }
+    }
+    await SystemNavigator.pop();
+  }
+
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _backgroundCloseTimer?.cancel();
     _locationSub?.cancel();
     super.dispose();
   }

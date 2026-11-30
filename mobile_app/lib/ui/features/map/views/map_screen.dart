@@ -22,22 +22,74 @@ class MapScreen extends StatefulWidget {
   State<MapScreen> createState() => _MapScreenState();
 }
 
-class _MapScreenState extends State<MapScreen> {
+class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   final MapController _mapController = MapController();
   bool _mapReady = false;
   bool _showFiltersPanel = true;
+  bool _isExitDialogOpen = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.viewModel.addListener(_onViewModelChanged);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.viewModel.removeListener(_onViewModelChanged);
     _mapController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.resumed:
+        widget.viewModel.onEnterForeground();
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+        widget.viewModel.onEnterBackground();
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.detached:
+        break;
+    }
+  }
+
+  Future<void> _confirmExitApp() async {
+    if (_isExitDialogOpen || !mounted) return;
+    _isExitDialogOpen = true;
+    try {
+      final shouldClose = await showDialog<bool>(
+        context: context,
+        builder: (dialogCtx) => AlertDialog(
+          title: const Text('¿Cerrar aplicación?'),
+          content: const Text(
+            'Fiscalización Vial se cerrará por completo y dejará de usar el GPS en segundo plano.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFC62828),
+              ),
+              onPressed: () => Navigator.of(dialogCtx).pop(true),
+              child: const Text('Cerrar app'),
+            ),
+          ],
+        ),
+      );
+
+      if (shouldClose == true) {
+        await widget.viewModel.closeApplication();
+      }
+    } finally {
+      _isExitDialogOpen = false;
+    }
   }
 
   void _onViewModelChanged() {
@@ -218,352 +270,362 @@ class _MapScreenState extends State<MapScreen> {
         final polyPts = vm.polygonPoints;
         final vehiclePos = vm.vehiclePosition;
 
-        return Scaffold(
-          body: Stack(
-            children: [
-              // 1. Mapa oficial Waze (Norte siempre arriba; toque largo permite reportar hallazgo en ese punto)
-              FlutterMap(
-                mapController: _mapController,
-                options: MapOptions(
-                  initialCenter: const LatLng(-33.4650, -70.7300),
-                  initialZoom: 12.0,
-                  minZoom: 3.0,
-                  maxZoom: 19.5,
-                  initialRotation: 0.0,
-                  interactionOptions: const InteractionOptions(
-                    flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
-                  ),
-                  onMapReady: () {
-                    _mapReady = true;
-                    _onViewModelChanged();
-                  },
-                  onTap: (_, _) => vm.selectItem(null),
-                  onLongPress: (_, latLng) => _openVerificationOrNewReportSheet(
-                    customCoordinates: latLng,
-                  ),
-                ),
-                children: [
-                  TileLayer(
-                    urlTemplate: vm.tileUrlTemplate,
-                    subdomains: const ['1', '2', '3', '4'],
-                    maxNativeZoom: 18,
-                    userAgentPackageName:
-                        'cl.partner.fiscalizacion.waze_fiscalizacion',
-                  ),
-                  if (showPoly && polyPts.length >= 3)
-                    PolygonLayer(
-                      polygons: [
-                        Polygon(
-                          points: polyPts,
-                          color: const Color(0xFF0288D1)
-                              .withValues(alpha: 0.08),
-                          borderColor: const Color(0xFF01579B)
-                              .withValues(alpha: 0.65),
-                          borderStrokeWidth: 2.2,
-                          pattern: StrokePattern.dashed(
-                            segments: const [10, 6],
-                          ),
-                        ),
-                      ],
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop) return;
+            _confirmExitApp();
+          },
+          child: Scaffold(
+            body: Stack(
+              children: [
+                // 1. Mapa oficial Waze (Norte siempre arriba; toque largo permite reportar hallazgo en ese punto)
+                FlutterMap(
+                  mapController: _mapController,
+                  options: MapOptions(
+                    initialCenter: const LatLng(-33.4650, -70.7300),
+                    initialZoom: 12.0,
+                    minZoom: 3.0,
+                    maxZoom: 19.5,
+                    initialRotation: 0.0,
+                    interactionOptions: const InteractionOptions(
+                      flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
                     ),
-                  if (vehiclePos != null)
-                    MarkerLayer(
-                      markers: [
-                        Marker(
-                          point: vehiclePos,
-                          width: 34,
-                          height: 34,
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF0288D1)
-                                  .withValues(alpha: 0.25),
-                              shape: BoxShape.circle,
+                    onMapReady: () {
+                      _mapReady = true;
+                      _onViewModelChanged();
+                    },
+                    onTap: (_, _) => vm.selectItem(null),
+                    onLongPress: (_, latLng) =>
+                        _openVerificationOrNewReportSheet(
+                          customCoordinates: latLng,
+                        ),
+                  ),
+                  children: [
+                    TileLayer(
+                      urlTemplate: vm.tileUrlTemplate,
+                      subdomains: const ['1', '2', '3', '4'],
+                      maxNativeZoom: 18,
+                      userAgentPackageName:
+                          'cl.partner.fiscalizacion.waze_fiscalizacion',
+                    ),
+                    if (showPoly && polyPts.length >= 3)
+                      PolygonLayer(
+                        polygons: [
+                          Polygon(
+                            points: polyPts,
+                            color: const Color(0xFF0288D1)
+                                .withValues(alpha: 0.08),
+                            borderColor: const Color(0xFF01579B)
+                                .withValues(alpha: 0.65),
+                            borderStrokeWidth: 2.2,
+                            pattern: StrokePattern.dashed(
+                              segments: const [10, 6],
                             ),
-                            child: Center(
-                              child: Container(
-                                width: 16,
-                                height: 16,
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF01579B),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: Colors.white,
-                                    width: 2.5,
+                          ),
+                        ],
+                      ),
+                    if (vehiclePos != null)
+                      MarkerLayer(
+                        markers: [
+                          Marker(
+                            point: vehiclePos,
+                            width: 34,
+                            height: 34,
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0288D1)
+                                    .withValues(alpha: 0.25),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Center(
+                                child: Container(
+                                  width: 16,
+                                  height: 16,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF01579B),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Colors.white,
+                                      width: 2.5,
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
+                        ],
+                      ),
+                    MarkerLayer(
+                      markers: [
+                        for (final item in orderedItems)
+                          Marker(
+                            key: ValueKey(item.id),
+                            point: item.position,
+                            width: 48,
+                            height: 54,
+                            alignment: Alignment.topCenter,
+                            child: HazardPinWidget(
+                              item: item,
+                              isSelected: vm.selectedItem?.id == item.id,
+                              onTap: () => _zoomToHazard(
+                                item,
+                                targetZoom: _mapController.camera.zoom < 16.0
+                                    ? 17.0
+                                    : _mapController.camera.zoom,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    RichAttributionWidget(
+                      alignment: AttributionAlignment.bottomLeft,
+                      attributions: [
+                        TextSourceAttribution(
+                          'Waze Live Map',
+                          onTap: () => launchUrl(
+                            Uri.parse('https://www.waze.com/livemap'),
+                            mode: LaunchMode.externalApplication,
+                          ),
                         ),
                       ],
                     ),
-                  MarkerLayer(
-                    markers: [
-                      for (final item in orderedItems)
-                        Marker(
-                          key: ValueKey(item.id),
-                          point: item.position,
-                          width: 48,
-                          height: 54,
-                          alignment: Alignment.topCenter,
-                          child: HazardPinWidget(
-                            item: item,
-                            isSelected: vm.selectedItem?.id == item.id,
-                            onTap: () => _zoomToHazard(
-                              item,
-                              targetZoom: _mapController.camera.zoom < 16.0
-                                  ? 17.0
-                                  : _mapController.camera.zoom,
+                  ],
+                ),
+
+                // 2. Barra superior y filtros
+                SafeArea(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+                        child: Material(
+                          elevation: 4,
+                          borderRadius: BorderRadius.circular(16),
+                          color: Colors.white.withValues(alpha: 0.96),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.shield_rounded,
+                                  color: Color(0xFF0277BD),
+                                  size: 22,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        'Fiscalización Vial · ${orderedItems.length} visibles',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 13.5,
+                                        ),
+                                      ),
+                                      Text(
+                                        vm.isStaleOrOffline
+                                            ? (vm.errorMessage != null &&
+                                                      vm.errorMessage!.contains(
+                                                        '401',
+                                                      )
+                                                  ? vm.errorMessage!
+                                                  : 'Caché / Cola (${vm.pendingOfflineCount} pend.) · últ. ${_formatUpdateClock(vm.lastSuccessfulUpdate)}')
+                                            : 'En vivo · act. ${_formatUpdateClock(vm.lastSuccessfulUpdate)} · ${vm.settings?.vehicleId ?? "MOVIL"}',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: vm.isStaleOrOffline
+                                              ? const Color(0xFFD84315)
+                                              : Colors.grey.shade700,
+                                          fontWeight: vm.isStaleOrOffline
+                                              ? FontWeight.w700
+                                              : FontWeight.normal,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: _showFiltersPanel
+                                      ? 'Ocultar filtros'
+                                      : 'Mostrar filtros',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => setState(
+                                    () =>
+                                        _showFiltersPanel = !_showFiltersPanel,
+                                  ),
+                                  icon: Icon(
+                                    _showFiltersPanel
+                                        ? Icons.filter_alt_off_rounded
+                                        : Icons.filter_alt_rounded,
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Actualizar y sincronizar cola',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: vm.isRefreshing
+                                      ? null
+                                      : () => vm.refreshFeeds(),
+                                  icon: vm.isRefreshing
+                                      ? const SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2.2,
+                                          ),
+                                        )
+                                      : const Icon(Icons.refresh_rounded),
+                                ),
+                                IconButton(
+                                  tooltip: 'Configurar API y móvil',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: _openSettingsSheet,
+                                  icon: const Icon(Icons.settings_rounded),
+                                ),
+                              ],
                             ),
                           ),
                         ),
+                      ),
+                      if (_showFiltersPanel) ...[
+                        _StateFilterStrip(viewModel: vm),
+                        const SizedBox(height: 4),
+                        _CategoryFilterStrip(viewModel: vm),
+                      ],
                     ],
                   ),
-                  RichAttributionWidget(
-                    alignment: AttributionAlignment.bottomLeft,
-                    attributions: [
-                      TextSourceAttribution(
-                        'Waze Live Map',
-                        onTap: () => launchUrl(
-                          Uri.parse('https://www.waze.com/livemap'),
-                          mode: LaunchMode.externalApplication,
-                        ),
+                ),
+
+                // 3. Controles flotantes derechos (Reportar hallazgo, Mi GPS, Polígono, Zoom +/-, Lista)
+                Positioned(
+                  right: 12,
+                  bottom: vm.selectedItem != null ? 255 : 28,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      FloatingActionButton.small(
+                        heroTag: 'btn_new_field_report',
+                        tooltip: 'Reportar nuevo hallazgo en mi ubicación',
+                        backgroundColor: const Color(0xFF0277BD),
+                        foregroundColor: Colors.white,
+                        onPressed: () => _openVerificationOrNewReportSheet(),
+                        child: const Icon(Icons.add_location_alt_rounded),
+                      ),
+                      const SizedBox(height: 8),
+                      FloatingActionButton.small(
+                        heroTag: 'btn_my_gps',
+                        tooltip: 'Centrar en mi ubicación GPS',
+                        backgroundColor: Colors.white,
+                        foregroundColor: const Color(0xFF01579B),
+                        onPressed: _centerOnVehicleGps,
+                        child: const Icon(Icons.my_location_rounded),
+                      ),
+                      const SizedBox(height: 6),
+                      FloatingActionButton.small(
+                        heroTag: 'btn_fit_polygon',
+                        tooltip: 'Zoom out a todo el polígono',
+                        backgroundColor: Colors.white,
+                        foregroundColor: const Color(0xFF01579B),
+                        onPressed: _fitOperationalPolygon,
+                        child: const Icon(Icons.zoom_out_map_rounded),
+                      ),
+                      const SizedBox(height: 6),
+                      FloatingActionButton.small(
+                        heroTag: 'btn_zoom_in',
+                        tooltip: 'Acercar (Zoom in)',
+                        backgroundColor: Colors.white,
+                        foregroundColor: Colors.black87,
+                        onPressed: () => _stepZoom(1.0),
+                        child: const Icon(Icons.add_rounded),
+                      ),
+                      const SizedBox(height: 6),
+                      FloatingActionButton.small(
+                        heroTag: 'btn_zoom_out',
+                        tooltip: 'Alejar (Zoom out)',
+                        backgroundColor: Colors.white,
+                        foregroundColor: Colors.black87,
+                        onPressed: () => _stepZoom(-1.0),
+                        child: const Icon(Icons.remove_rounded),
+                      ),
+                      const SizedBox(height: 8),
+                      FloatingActionButton.small(
+                        heroTag: 'btn_list',
+                        tooltip: 'Ver listado de peligros filtrados',
+                        backgroundColor: const Color(0xFF0277BD),
+                        foregroundColor: Colors.white,
+                        onPressed: _openListSheet,
+                        child: const Icon(Icons.format_list_bulleted_rounded),
                       ),
                     ],
                   ),
-                ],
-              ),
+                ),
 
-              // 2. Barra superior y filtros
-              SafeArea(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
-                      child: Material(
-                        elevation: 4,
-                        borderRadius: BorderRadius.circular(16),
-                        color: Colors.white.withValues(alpha: 0.96),
+                // 5. Ficha inferior de detalle / navegación Waze / cambio de estado
+                if (vm.selectedItem != null)
+                  Align(
+                    alignment: Alignment.bottomCenter,
+                    child: SafeArea(
+                      top: false,
+                      child: HazardDetailCard(
+                        item: vm.selectedItem!,
+                        distanceFromVehicleMeters: vm.distanceFromVehicleMeters(
+                          vm.selectedItem!.position,
+                        ),
+                        onClose: () => vm.selectItem(null),
+                        onZoomToEvent: () =>
+                            _zoomToHazard(vm.selectedItem!, targetZoom: 18.2),
+                        onNavigateWithWaze: () async {
+                          final ok = await vm.navigateWithWaze(
+                            vm.selectedItem!.position,
+                          );
+                          if (!ok && context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'No se pudo abrir Waze en este dispositivo.',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                        onVerifyTap: () => _openVerificationOrNewReportSheet(
+                          existingItem: vm.selectedItem,
+                        ),
+                      ),
+                    ),
+                  ),
+
+                if (vm.isLoading)
+                  Container(
+                    color: Colors.black.withValues(alpha: 0.25),
+                    child: const Center(
+                      child: Card(
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
-                          ),
-                          child: Row(
+                          padding: EdgeInsets.all(20),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(
-                                Icons.shield_rounded,
-                                color: Color(0xFF0277BD),
-                                size: 22,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      'Fiscalización Vial · ${orderedItems.length} visibles',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 13.5,
-                                      ),
-                                    ),
-                                    Text(
-                                      vm.isStaleOrOffline
-                                          ? (vm.errorMessage != null &&
-                                                    vm.errorMessage!.contains(
-                                                      '401',
-                                                    )
-                                                ? vm.errorMessage!
-                                                : 'Caché / Cola (${vm.pendingOfflineCount} pend.) · últ. ${_formatUpdateClock(vm.lastSuccessfulUpdate)}')
-                                          : 'En vivo · act. ${_formatUpdateClock(vm.lastSuccessfulUpdate)} · ${vm.settings?.vehicleId ?? "MOVIL"}',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: vm.isStaleOrOffline
-                                            ? const Color(0xFFD84315)
-                                            : Colors.grey.shade700,
-                                        fontWeight: vm.isStaleOrOffline
-                                            ? FontWeight.w700
-                                            : FontWeight.normal,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: _showFiltersPanel
-                                    ? 'Ocultar filtros'
-                                    : 'Mostrar filtros',
-                                visualDensity: VisualDensity.compact,
-                                onPressed: () => setState(
-                                  () => _showFiltersPanel = !_showFiltersPanel,
-                                ),
-                                icon: Icon(
-                                  _showFiltersPanel
-                                      ? Icons.filter_alt_off_rounded
-                                      : Icons.filter_alt_rounded,
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: 'Actualizar y sincronizar cola',
-                                visualDensity: VisualDensity.compact,
-                                onPressed: vm.isRefreshing
-                                    ? null
-                                    : () => vm.refreshFeeds(),
-                                icon: vm.isRefreshing
-                                    ? const SizedBox(
-                                        width: 18,
-                                        height: 18,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2.2,
-                                        ),
-                                      )
-                                    : const Icon(Icons.refresh_rounded),
-                              ),
-                              IconButton(
-                                tooltip: 'Configurar API y móvil',
-                                visualDensity: VisualDensity.compact,
-                                onPressed: _openSettingsSheet,
-                                icon: const Icon(Icons.settings_rounded),
-                              ),
+                              CircularProgressIndicator(),
+                              SizedBox(height: 12),
+                              Text('Cargando feed consolidado...'),
                             ],
                           ),
                         ),
                       ),
                     ),
-                    if (_showFiltersPanel) ...[
-                      _StateFilterStrip(viewModel: vm),
-                      const SizedBox(height: 4),
-                      _CategoryFilterStrip(viewModel: vm),
-                    ],
-                  ],
-                ),
-              ),
-
-              // 3. Controles flotantes derechos (Reportar hallazgo, Mi GPS, Polígono, Zoom +/-, Lista)
-              Positioned(
-                right: 12,
-                bottom: vm.selectedItem != null ? 255 : 28,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    FloatingActionButton.small(
-                      heroTag: 'btn_new_field_report',
-                      tooltip: 'Reportar nuevo hallazgo en mi ubicación',
-                      backgroundColor: const Color(0xFF0277BD),
-                      foregroundColor: Colors.white,
-                      onPressed: () => _openVerificationOrNewReportSheet(),
-                      child: const Icon(Icons.add_location_alt_rounded),
-                    ),
-                    const SizedBox(height: 8),
-                    FloatingActionButton.small(
-                      heroTag: 'btn_my_gps',
-                      tooltip: 'Centrar en mi ubicación GPS',
-                      backgroundColor: Colors.white,
-                      foregroundColor: const Color(0xFF01579B),
-                      onPressed: _centerOnVehicleGps,
-                      child: const Icon(Icons.my_location_rounded),
-                    ),
-                    const SizedBox(height: 6),
-                    FloatingActionButton.small(
-                      heroTag: 'btn_fit_polygon',
-                      tooltip: 'Zoom out a todo el polígono',
-                      backgroundColor: Colors.white,
-                      foregroundColor: const Color(0xFF01579B),
-                      onPressed: _fitOperationalPolygon,
-                      child: const Icon(Icons.zoom_out_map_rounded),
-                    ),
-                    const SizedBox(height: 6),
-                    FloatingActionButton.small(
-                      heroTag: 'btn_zoom_in',
-                      tooltip: 'Acercar (Zoom in)',
-                      backgroundColor: Colors.white,
-                      foregroundColor: Colors.black87,
-                      onPressed: () => _stepZoom(1.0),
-                      child: const Icon(Icons.add_rounded),
-                    ),
-                    const SizedBox(height: 6),
-                    FloatingActionButton.small(
-                      heroTag: 'btn_zoom_out',
-                      tooltip: 'Alejar (Zoom out)',
-                      backgroundColor: Colors.white,
-                      foregroundColor: Colors.black87,
-                      onPressed: () => _stepZoom(-1.0),
-                      child: const Icon(Icons.remove_rounded),
-                    ),
-                    const SizedBox(height: 8),
-                    FloatingActionButton.small(
-                      heroTag: 'btn_list',
-                      tooltip: 'Ver listado de peligros filtrados',
-                      backgroundColor: const Color(0xFF0277BD),
-                      foregroundColor: Colors.white,
-                      onPressed: _openListSheet,
-                      child: const Icon(Icons.format_list_bulleted_rounded),
-                    ),
-                  ],
-                ),
-              ),
-
-              // 5. Ficha inferior de detalle / navegación Waze / cambio de estado
-              if (vm.selectedItem != null)
-                Align(
-                  alignment: Alignment.bottomCenter,
-                  child: SafeArea(
-                    top: false,
-                    child: HazardDetailCard(
-                      item: vm.selectedItem!,
-                      distanceFromVehicleMeters: vm.distanceFromVehicleMeters(
-                        vm.selectedItem!.position,
-                      ),
-                      onClose: () => vm.selectItem(null),
-                      onZoomToEvent: () =>
-                          _zoomToHazard(vm.selectedItem!, targetZoom: 18.2),
-                      onNavigateWithWaze: () async {
-                        final ok = await vm.navigateWithWaze(
-                          vm.selectedItem!.position,
-                        );
-                        if (!ok && context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'No se pudo abrir Waze en este dispositivo.',
-                              ),
-                            ),
-                          );
-                        }
-                      },
-                      onVerifyTap: () => _openVerificationOrNewReportSheet(
-                        existingItem: vm.selectedItem,
-                      ),
-                    ),
                   ),
-                ),
-
-              if (vm.isLoading)
-                Container(
-                  color: Colors.black.withValues(alpha: 0.25),
-                  child: const Center(
-                    child: Card(
-                      child: Padding(
-                        padding: EdgeInsets.all(20),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            CircularProgressIndicator(),
-                            SizedBox(height: 12),
-                            Text('Cargando feed consolidado...'),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
+              ],
+            ),
           ),
         );
       },
